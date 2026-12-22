@@ -131,7 +131,8 @@ def _safe_provider_error(body, key=""):
 
 def _post_email(provider, url, payload, headers, key, email, opener=None):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-        headers={**headers, "Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+        headers={**headers, "Content-Type": "application/json", "Accept": "application/json",
+                 "User-Agent": "ClinicTokenQueue/1.0 (+https://clinic-token-queue.onrender.com)"}, method="POST")
     try:
         open_fn = opener or urllib.request.urlopen
         with open_fn(req, timeout=15) as resp:
