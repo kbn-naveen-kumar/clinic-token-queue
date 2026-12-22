@@ -5,6 +5,17 @@ approx turn time and leave-home time based on distance (~3 mins/km) + tokens ahe
 x average consultation time (default 7 mins, learned from completed visits).
 Reception walk-ins/fees/absent-recall, doctor Next/Complete/Absent, WhatsApp manual
 buttons, sound/voice/vibration alert on patient page. Demo queue separate; live starts empty.
+
+**Multi-doctor:** patient selects doctor at booking (default list: Dr. Rao - General
+Physician, Dr. Priya - Child Specialist, Dr. Kumar - Skin Specialist, Dr. Sneha - Eye
+Specialist, Dr. Arjun - Dental). Each doctor has a separate queue, token numbering,
+now-serving, ahead count, approx turn/leave-home and learned average. Track token is
+by doctor + token. Reception list is grouped/filterable by doctor and can add a new
+doctor (name + specialty) for the live clinic; live queue starts empty but the default
+doctor list is present. Doctor screen selects a doctor and Next/Complete/Absent act
+only on that queue. Confirmation email/WhatsApp includes a bold-label Doctor line.
+Existing SQLite DBs migrate automatically (doctor_id column added, old patients go to
+the first doctor).
 Stdlib-only Python (no packages to install), SQLite storage.
 
 ## Run locally
