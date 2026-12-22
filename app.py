@@ -1,0 +1,373 @@
+"""Clinic Token Queue - standalone hosted version (stdlib only).
+
+Automatic confirmation email via Resend when RESEND_API_KEY + MAIL_FROM env set.
+Never hardcode API keys. Run: python3 app.py  (PORT env, default 5000)
+"""
+import html, json, os, re, sqlite3, urllib.request, urllib.error
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, quote
+from wsgiref.simple_server import make_server
+
+IST = timezone(timedelta(hours=5, minutes=30))
+DB_PATH = os.environ.get("CLINIC_DB", os.path.join(os.path.dirname(__file__), "clinic.db"))
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+def now():
+    return datetime.now(IST)
+
+def today_str():
+    return now().strftime("%Y-%m-%d")
+
+def fmt_time(dt):
+    return dt.strftime("%I:%M %p").lstrip("0")
+
+def db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("""CREATE TABLE IF NOT EXISTS patients(
+        id INTEGER PRIMARY KEY, token INTEGER, day TEXT, mode TEXT, name TEXT,
+        phone TEXT, email TEXT, distance_km REAL, travel_mins INTEGER,
+        source TEXT, status TEXT DEFAULT 'waiting', fee TEXT DEFAULT 'pending',
+        created TEXT, served_start TEXT, completed TEXT, mail_status TEXT DEFAULT '')""")
+    return conn
+
+def travel_from_distance(km):
+    return max(1, round(float(km) * 3))  # approx 3 min/km city traffic
+
+def avg_consult_mins(conn, mode, day):
+    rows = conn.execute("SELECT served_start, completed FROM patients WHERE mode=? AND day=? AND status='done' AND served_start IS NOT NULL AND completed IS NOT NULL", (mode, day)).fetchall()
+    durations = []
+    for r in rows:
+        try:
+            d = (datetime.fromisoformat(r["completed"]) - datetime.fromisoformat(r["served_start"])).total_seconds() / 60
+            if 1 <= d <= 60:
+                durations.append(d)
+        except Exception:
+            pass
+    return round(sum(durations) / len(durations), 1) if durations else 7
+
+def queue_state(conn, mode, day=None):
+    day = day or today_str()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM patients WHERE mode=? AND day=? ORDER BY token", (mode, day))]
+    serving = next((r for r in rows if r["status"] == "serving"), None)
+    waiting = [r for r in rows if r["status"] == "waiting"]
+    return {"rows": rows, "serving": serving, "waiting": waiting,
+            "avg": avg_consult_mins(conn, mode, day),
+            "today_total": len(rows),
+            "fees_pending": sum(1 for r in rows if r["fee"] == "pending" and r["status"] != "absent")}
+
+def calc_for(patient, state, at=None):
+    at = at or now()
+    ahead = sum(1 for r in state["waiting"] if r["token"] < patient["token"])
+    if state["serving"] and state["serving"]["token"] != patient["token"]:
+        ahead += 1
+    if patient["status"] == "serving":
+        ahead = 0
+    wait = round(ahead * state["avg"])
+    turn = at + timedelta(minutes=wait)
+    travel = patient["travel_mins"] or 0
+    leave = turn - timedelta(minutes=travel)
+    return {"ahead": ahead, "wait_mins": wait, "turn": turn, "leave": leave,
+            "come_now": patient["source"] == "home" and patient["status"] == "waiting" and (at >= leave or ahead <= 2)}
+
+def confirmation_text(p, c, state):
+    serving = state["serving"]["token"] if state["serving"] else "not started yet"
+    lines = [
+        f"Hello {p['name']},",
+        "Your clinic token is confirmed.",
+        "Your waiting room is now your home.",
+        f"Token number: {p['token']}",
+        f"Now serving: token {serving}" if state["serving"] else "Now serving: not started yet",
+        f"Patients ahead of you: {c['ahead']}",
+        f"Approx your turn: {fmt_time(c['turn'])}",
+        f"Your distance from clinic: {p['distance_km']:g} km",
+        f"Travel time approx: {p['travel_mins']} mins",
+        f"Please leave home by: {fmt_time(c['leave'])}",
+        "Live queue tracking: keep the Clinic Token Queue page open on your phone - it shows the now-serving token, your approx turn time and leave-home time, and refreshes itself.",
+        f"Track your token number {p['token']} there.",
+        "Times are approximate and can change if the doctor takes longer.",
+        "Wait at home, come when your turn.",
+        "Thank you!",
+    ]
+    return "\n".join(lines)
+
+def confirmation_html(p, c, state):
+    text_lines = confirmation_text(p, c, state).split("\n")
+    rows = ""
+    for line in text_lines[3:10]:
+        label, _, value = line.partition(":")
+        rows += f"<tr><td style='padding:6px 10px;color:#0f766e'><b>{html.escape(label)}:</b></td><td style='padding:6px 10px'>{html.escape(value.strip())}</td></tr>"
+    return f"""<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;border:2px solid #14b8a6;border-radius:16px;overflow:hidden">
+<div style="background:linear-gradient(135deg,#0f766e,#2dd4bf);color:#fff;padding:18px;text-align:center">
+<div style="font-size:15px">Hello {html.escape(p['name'])}, your clinic token is confirmed</div>
+<div style="font-size:13px;opacity:.9">Your waiting room is now your home</div>
+<div style="background:#fff;color:#0f766e;width:84px;height:84px;border-radius:50%;margin:14px auto 4px;font-size:34px;font-weight:bold;line-height:84px">{p['token']}</div>
+<div>Token number</div></div>
+<div style="background:#ccfbf1;padding:12px;text-align:center;font-size:18px">Please leave home by: <b>{fmt_time(c['leave'])}</b></div>
+<div style="padding:10px;text-align:center;color:#115e59">Booked &rarr; Leave home &rarr; Your turn ({fmt_time(c['turn'])})</div>
+<table style="width:100%;border-collapse:collapse">{rows}</table>
+<p style="padding:12px;color:#334155">Live queue tracking: keep the Clinic Token Queue page open on your phone. Track token {p['token']} there.<br>
+Times are approximate and can change if the doctor takes longer.<br><b>Wait at home, come when your turn.</b><br>Thank you!</p></div>"""
+
+def send_confirmation_email(p, c, state, opener=None):
+    """Return (ok, message). Only ok after Resend API success."""
+    key = os.environ.get("RESEND_API_KEY", "").strip()
+    mail_from = os.environ.get("MAIL_FROM", "").strip()
+    if not p.get("email"):
+        return False, "No email given"
+    if not key or not mail_from:
+        return False, "Automatic mail not connected yet (RESEND_API_KEY / MAIL_FROM not set on server)"
+    payload = {
+        "from": mail_from, "to": [p["email"]],
+        "subject": f"Token {p['token']} confirmed - leave home by {fmt_time(c['leave'])}",
+        "html": confirmation_html(p, c, state),
+        "text": confirmation_text(p, c, state),
+    }
+    req = urllib.request.Request("https://api.resend.com/emails",
+        data=json.dumps(payload).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, method="POST")
+    try:
+        open_fn = opener or urllib.request.urlopen
+        with open_fn(req, timeout=15) as resp:
+            status = getattr(resp, "status", 200)
+            body = resp.read().decode() if hasattr(resp, "read") else ""
+        if 200 <= status < 300:
+            return True, f"Confirmation mail sent to {p['email']}"
+        return False, f"Mail failed (Resend status {status})"
+    except urllib.error.HTTPError as e:
+        return False, f"Mail failed (Resend status {e.code}). Check API key / sender domain."
+    except Exception as e:
+        return False, f"Mail failed: {e}"
+
+def book_patient(conn, mode, name, phone, email="", distance_km=5, travel_mins=None, source="home"):
+    name = (name or "").strip(); phone = re.sub(r"\D", "", phone or "")
+    email = (email or "").strip()
+    if not name:
+        raise ValueError("Name is required")
+    if len(phone) < 10:
+        raise ValueError("Enter 10 digit mobile number")
+    if email and not EMAIL_RE.match(email):
+        raise ValueError("Enter correct email")
+    distance_km = float(distance_km or 0)
+    if source == "walkin":
+        distance_km, travel_mins = 0, 0
+    elif travel_mins in (None, ""):
+        travel_mins = travel_from_distance(distance_km)
+    day = today_str()
+    token = (conn.execute("SELECT COALESCE(MAX(token),0) FROM patients WHERE mode=? AND day=?", (mode, day)).fetchone()[0] or 0) + 1
+    cur = conn.execute("INSERT INTO patients(token,day,mode,name,phone,email,distance_km,travel_mins,source,created) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (token, day, mode, name, phone[-10:], email, distance_km, int(travel_mins), source, now().isoformat()))
+    conn.commit()
+    p = dict(conn.execute("SELECT * FROM patients WHERE id=?", (cur.lastrowid,)).fetchone())
+    state = queue_state(conn, mode, day)
+    c = calc_for(p, state)
+    mail_msg = ""
+    if email and source == "home":
+        ok, mail_msg = send_confirmation_email(p, c, state)
+        conn.execute("UPDATE patients SET mail_status=? WHERE id=?", (("sent: " if ok else "failed: ") + mail_msg, p["id"]))
+        conn.commit(); p["mail_status"] = mail_msg
+    return p, c, state, mail_msg
+
+def seed_demo(conn):
+    day = today_str()
+    if conn.execute("SELECT COUNT(*) FROM patients WHERE mode='demo' AND day=?", (day,)).fetchone()[0]:
+        return
+    names = ["Ravi","Sunita","Imran","Divya","Kiran","Anita","Manoj","Priya","Arun","Latha","Vijay"]
+    for i, n in enumerate(names, 1):
+        status = "done" if i < 5 else ("serving" if i == 5 else "waiting")
+        conn.execute("INSERT INTO patients(token,day,mode,name,phone,email,distance_km,travel_mins,source,status,fee,created,served_start) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i, day, "demo", n, f"90000000{i:02d}", "", 5, 15, "home", status, "paid" if i % 2 else "pending", now().isoformat(), now().isoformat() if status == "serving" else None))
+    conn.commit()
+
+def do_action(conn, mode, action, token=None):
+    day = today_str(); ts = now().isoformat()
+    if action == "reset_demo":
+        conn.execute("DELETE FROM patients WHERE mode='demo' AND day=?", (day,)); conn.commit(); seed_demo(conn); return
+    if action in ("next", "complete_next", "absent_next"):
+        serving = conn.execute("SELECT * FROM patients WHERE mode=? AND day=? AND status='serving'", (mode, day)).fetchone()
+        if serving:
+            new = "absent" if action == "absent_next" else "done"
+            conn.execute("UPDATE patients SET status=?, completed=? WHERE id=?", (new, ts, serving["id"]))
+        if action != "complete_next" or serving:
+            nxt = conn.execute("SELECT * FROM patients WHERE mode=? AND day=? AND status='waiting' ORDER BY token LIMIT 1", (mode, day)).fetchone()
+            if nxt and action != "complete_next":
+                conn.execute("UPDATE patients SET status='serving', served_start=? WHERE id=?", (ts, nxt["id"]))
+            elif nxt and action == "complete_next":
+                pass  # Complete only clears room; doctor taps Next to call
+        conn.commit(); return
+    if token:
+        row = conn.execute("SELECT * FROM patients WHERE mode=? AND day=? AND token=?", (mode, day, int(token))).fetchone()
+        if not row: return
+        if action == "toggle_fee":
+            conn.execute("UPDATE patients SET fee=? WHERE id=?", ("paid" if row["fee"] == "pending" else "pending", row["id"]))
+        elif action == "absent":
+            conn.execute("UPDATE patients SET status='absent' WHERE id=?", (row["id"],))
+        elif action == "recall":
+            conn.execute("UPDATE patients SET status='waiting' WHERE id=?", (row["id"],))
+        conn.commit()
+
+CSS = """*{box-sizing:border-box}body{font-family:system-ui,Arial;margin:0;background:#f0fdfa;color:#134e4a}
+.wrap{max-width:560px;margin:auto;padding:10px}header{background:linear-gradient(135deg,#0f766e,#2dd4bf);color:#fff;padding:12px;border-radius:14px}
+h1{font-size:20px;margin:0}.card{background:#fff;border:1px solid #99f6e4;border-radius:14px;padding:12px;margin:10px 0}
+label{font-size:13px;font-weight:600}input,select{width:100%;padding:10px;border:1px solid #5eead4;border-radius:10px;margin:3px 0 8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}button,.btn{background:#0f766e;color:#fff;border:0;padding:11px 14px;border-radius:10px;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block;text-align:center}
+.btn2{background:#ccfbf1;color:#115e59}.big{font-size:34px;font-weight:800}.alert{background:#fef3c7;border-color:#f59e0b}
+nav{display:flex;gap:6px;margin:8px 0}nav a{flex:1}.row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #ccfbf1}
+.small{font-size:13px;color:#115e59}.ok{color:#15803d;font-weight:700}.err{color:#b91c1c;font-weight:700}"""
+
+JS_ALERT = """<script>
+let soundOn=false,muted=false,alerted=false;
+function beep(){try{let ctx=new (window.AudioContext||window.webkitAudioContext)();[660,880,990].forEach((f,i)=>{let o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=f;o.connect(g);g.connect(ctx.destination);g.gain.value=.25;o.start(ctx.currentTime+i*.22);o.stop(ctx.currentTime+i*.22+.2)})}catch(e){}}
+function voice(){try{let u=new SpeechSynthesisUtterance('Your token is near. Please leave home now.');u.lang='en-IN';speechSynthesis.speak(u)}catch(e){}}
+function fireAlert(){if(muted)return;beep();voice();if(navigator.vibrate)navigator.vibrate([300,150,300])}
+function enableSound(){soundOn=true;muted=false;document.getElementById('soundstate').textContent='Sound alert on';fireAlert()}
+function testSound(){soundOn=true;muted=false;fireAlert()}
+function muteSound(){muted=true;soundOn=false;try{speechSynthesis.cancel()}catch(e){}document.getElementById('soundstate').textContent='Sound muted'}
+setInterval(()=>{let el=document.getElementById('comenow');if(el&&soundOn&&!muted&&!alerted){alerted=true;fireAlert()}},5000);
+setTimeout(()=>location.reload(),60000);
+</script>"""
+
+def page(title, body, mode):
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{CSS}</style></head>
+<body><div class="wrap"><header><h1>Clinic Token Queue</h1><div>Wait at home, come when your turn · ಮನೆಯಲ್ಲೇ ಕಾಯಿರಿ</div></header>
+<nav><a class="btn" href="/?mode={mode}">Patient</a><a class="btn btn2" href="/reception?mode={mode}">Reception</a>
+<a class="btn btn2" href="/doctor?mode={mode}">Doctor</a><a class="btn btn2" href="/?mode={'live' if mode=='demo' else 'demo'}">{'Live clinic' if mode=='demo' else 'Demo'}</a></nav>
+{body}</div></body></html>"""
+
+def wa_link(p, text):
+    return f"https://wa.me/91{p['phone']}?text={quote(text)}"
+
+def patient_body(conn, mode, msg="", booked=None):
+    state = queue_state(conn, mode)
+    serving = state["serving"]["token"] if state["serving"] else "Not started"
+    body = f"<div class='card'><div class='small'>Now serving / ಈಗಿನ ಟೋಕನ್</div><div class='big'>Token {serving}</div><div class='small'>Waiting: {len(state['waiting'])} · Today total: {state['today_total']} · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</div></div>"
+    if msg:
+        body += f"<div class='card {'ok' if 'sent' in msg else 'err'}'>{html.escape(msg)}</div>"
+    if booked:
+        p, c = booked
+        body += f"""<div class='card' id='tokenpass'><div class='small'>Your token / ನಿಮ್ಮ ಟೋಕನ್</div><div class='big'>{p['token']}</div>
+        <div><b>Patients ahead:</b> {c['ahead']}<br><b>Approx your turn:</b> {fmt_time(c['turn'])}<br>
+        <b>Distance:</b> {p['distance_km']:g} km · <b>Travel approx:</b> {p['travel_mins']} mins<br>
+        <b>Please leave home by:</b> {fmt_time(c['leave'])}</div>
+        {'<div class="alert card" id="comenow"><b>Please come now / ಈಗ ಬನ್ನಿ</b></div>' if c['come_now'] else ''}
+        <p class='small' id='soundstate'>Sound off</p>
+        <button onclick='enableSound()'>Enable sound</button> <button class='btn2' onclick='testSound()'>Test sound</button> <button class='btn2' onclick='muteSound()'>Mute</button>
+        <p class='small'>Vibration works on Android; iPhone uses sound + banner.</p></div>{JS_ALERT}"""
+    body += f"""<div class='card'><h3>Book token from home</h3><form method="post" action="/book">
+    <input type="hidden" name="mode" value="{mode}">
+    <div class="grid"><div><label>Name</label><input name="name" required></div>
+    <div><label>Mobile</label><input name="phone" inputmode="tel" required></div></div>
+    <label>Email (confirmation mail)</label><input name="email" type="email" placeholder="you@example.com">
+    <div class="grid"><div><label>Distance km</label><select name="distance_km">
+    <option value="1.5">Near 1-2 km</option><option value="5" selected>5 km</option><option value="10">10 km</option><option value="15">15 km+</option></select></div>
+    <div><label>Travel mins (optional)</label><input name="travel_mins" type="number" min="1" placeholder="Auto"></div></div>
+    <button style="width:100%">Book Token</button></form></div>
+    <div class='card'><h3>Track token</h3><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}">
+    <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></div>"""
+    return body
+
+def staff_allowed(environ, mode):
+    pin = os.environ.get("STAFF_PIN", "")
+    if mode == "demo" or not pin:
+        return True
+    qs = parse_qs(environ.get("QUERY_STRING", ""))
+    return qs.get("pin", [""])[0] == pin
+
+def application(environ, start_response):
+    path = environ.get("PATH_INFO", "/")
+    qs = parse_qs(environ.get("QUERY_STRING", ""))
+    mode = qs.get("mode", ["demo"])[0]
+    if mode not in ("demo", "live"):
+        mode = "demo"
+    conn = db()
+    if mode == "demo":
+        seed_demo(conn)
+    status, ctype, out = "200 OK", "text/html; charset=utf-8", ""
+    try:
+        if environ["REQUEST_METHOD"] == "POST":
+            length = int(environ.get("CONTENT_LENGTH") or 0)
+            form = {k: v[0] for k, v in parse_qs(environ["wsgi.input"].read(length).decode()).items()}
+            mode = form.get("mode", mode)
+            if mode == "demo":
+                seed_demo(conn)
+            if path == "/book":
+                try:
+                    p, c, state, mail_msg = book_patient(conn, mode, form.get("name"), form.get("phone"),
+                        form.get("email", ""), form.get("distance_km", 5), form.get("travel_mins") or None, "home")
+                    msg = mail_msg or "Token booked. Add email next time for confirmation mail."
+                    out = page("Clinic Token Queue", patient_body(conn, mode, msg, (p, c)), mode)
+                except ValueError as e:
+                    out = page("Clinic Token Queue", patient_body(conn, mode, str(e)), mode)
+            elif path == "/walkin":
+                p, c, state, _ = book_patient(conn, mode, form.get("name"), form.get("phone"), form.get("email", ""), 0, 0, "walkin")
+                out = page("Reception", reception_body(conn, mode, f"Walk-in token {p['token']} added. At clinic."), mode)
+            elif path == "/action":
+                do_action(conn, mode, form.get("action"), form.get("token"))
+                dest = form.get("back", "/")
+                start_response("303 See Other", [("Location", f"{dest}?mode={mode}")]); return [b""]
+            else:
+                status = "404 Not Found"; out = "Not found"
+        elif path == "/":
+            out = page("Clinic Token Queue", patient_body(conn, mode), mode)
+        elif path == "/track":
+            token = int(qs.get("token", ["0"])[0] or 0)
+            state = queue_state(conn, mode)
+            p = next((r for r in state["rows"] if r["token"] == token), None)
+            if not p:
+                out = page("Track", patient_body(conn, mode, "Token not found today"), mode)
+            else:
+                out = page("Track token", patient_body(conn, mode, "", (p, calc_for(p, state))), mode)
+        elif path == "/reception":
+            out = page("Reception", reception_body(conn, mode) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed. Open with ?mode=live&pin=YOUR_PIN</div>", mode)
+        elif path == "/doctor":
+            out = page("Doctor", doctor_body(conn, mode) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed.</div>", mode)
+        elif path == "/api/state":
+            state = queue_state(conn, mode)
+            ctype = "application/json"
+            out = json.dumps({"mode": mode, "serving": state["serving"]["token"] if state["serving"] else None,
+                              "waiting": len(state["waiting"]), "today_total": state["today_total"], "avg_mins": state["avg"]})
+        elif path == "/health":
+            ctype = "text/plain"; out = "ok"
+        else:
+            status = "404 Not Found"; out = "Not found"
+    finally:
+        conn.close()
+    start_response(status, [("Content-Type", ctype)])
+    return [out.encode()]
+
+def reception_body(conn, mode, msg=""):
+    state = queue_state(conn, mode)
+    body = f"<div class='card'><b>Reception</b><div class='small'>Waiting {len(state['waiting'])} · Today {state['today_total']} · Fees pending {state['fees_pending']}</div>{('<p class=ok>'+html.escape(msg)+'</p>') if msg else ''}</div>"
+    body += f"""<div class='card'><h3>Add walk-in</h3><form method="post" action="/walkin"><input type="hidden" name="mode" value="{mode}">
+    <div class="grid"><input name="name" required placeholder="Name"><input name="phone" required placeholder="Mobile"></div>
+    <input name="email" type="email" placeholder="Email optional"><button>Add Patient</button></form></div><div class='card'>"""
+    for p in state["rows"]:
+        c = calc_for(p, state)
+        text = confirmation_text(p, c, state) if p["source"] == "home" else f"Hello {p['name']}, your clinic token is {p['token']}. You are at clinic. Please wait for your turn."
+        body += f"""<div class='row'><div><b>{p['token']}. {html.escape(p['name'])}</b><div class='small'>{p['status']} · {p['source']} · fee {p['fee']}{(' · '+html.escape(p['mail_status'])) if p['mail_status'] else ''}</div></div>
+        <div><a class='btn btn2' target='_blank' href="{wa_link(p, text)}">WhatsApp</a>
+        <form method="post" action="/action" style="display:inline"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="token" value="{p['token']}"><input type="hidden" name="back" value="/reception">
+        <button name="action" value="toggle_fee" class="btn2">Fee</button>
+        <button name="action" value="{'recall' if p['status']=='absent' else 'absent'}" class="btn2">{'Recall' if p['status']=='absent' else 'Absent'}</button></form></div></div>"""
+    body += "</div>"
+    if mode == "demo":
+        body += f"""<form method="post" action="/action"><input type="hidden" name="mode" value="demo"><input type="hidden" name="back" value="/reception"><button name="action" value="reset_demo" class="btn2">Reset demo</button></form>"""
+    return body
+
+def doctor_body(conn, mode):
+    state = queue_state(conn, mode)
+    serving = state["serving"]
+    nxt = ", ".join(str(r["token"]) for r in state["waiting"][:5]) or "None"
+    return f"""<div class='card'><div class='small'>Doctor · Now serving</div>
+    <div class='big'>{'Token '+str(serving['token'])+' · '+html.escape(serving['name']) if serving else 'No patient in room'}</div>
+    <p>Next tokens: {nxt}<br>Average consultation: {state['avg']} mins</p>
+    <form method="post" action="/action"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="back" value="/doctor">
+    <button name="action" value="next" style="width:100%;font-size:20px;padding:16px">Next</button><br><br>
+    <button name="action" value="complete_next" class="btn2">Complete only</button>
+    <button name="action" value="absent_next" class="btn2">Absent / Skip</button></form></div>"""
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "5000"))
+    print(f"Clinic Token Queue on http://127.0.0.1:{port}")
+    make_server("0.0.0.0", port, application).serve_forever()
