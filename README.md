@@ -6,6 +6,13 @@ x average consultation time (default 7 mins, learned from completed visits).
 Reception walk-ins/fees/absent-recall, doctor Next/Complete/Absent, WhatsApp manual
 buttons, sound/voice/vibration alert on patient page. Demo queue separate; live starts empty.
 
+**Role landing page:** `/` shows two big cards - **Login as Patient** (`/patient`:
+book token, select doctor, track, sound alert; nav Home/Patient only) and **Login as
+Hospital** (`/hospital`: Reception and Doctor cards; staff pages nav Home/Reception/
+Doctor). Existing `/reception` and `/doctor` URLs keep working. Small Demo / Live
+clinic toggle on the landing page; `?mode=live` is preserved through every role link
+and nav toggle (default demo).
+
 **Multi-doctor:** patient selects doctor at booking (default list: Dr. Rao - General
 Physician, Dr. Priya - Child Specialist, Dr. Kumar - Skin Specialist, Dr. Sneha - Eye
 Specialist, Dr. Arjun - Dental). Each doctor has a separate queue, token numbering,

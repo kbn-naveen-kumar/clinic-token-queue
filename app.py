@@ -427,7 +427,17 @@ label{font-size:13px;font-weight:600}input,select{width:100%;padding:10px;border
 nav{display:flex;gap:6px;margin:8px 0}nav a{flex:1}.row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #ccfbf1}
 .small{font-size:13px;color:#115e59}.ok{color:#15803d;font-weight:700}.err{color:#b91c1c;font-weight:700}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.chips a{padding:7px 10px;font-size:13px}
-h3{margin:4px 0 8px;font-size:16px}.docline{padding:5px 0;border-bottom:1px solid #ccfbf1;font-size:14px}"""
+h3{margin:4px 0 8px;font-size:16px}.docline{padding:5px 0;border-bottom:1px solid #ccfbf1;font-size:14px}
+.rolegrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.rolecard{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:168px;
+padding:16px 10px;border-radius:16px;color:#fff;text-decoration:none;text-align:center}
+.rolecard .icon{font-size:40px;line-height:1}.rolecard b{font-size:18px}.rolecard span{font-size:13px;opacity:.92}
+.patientcard{background:linear-gradient(150deg,#0f766e,#2dd4bf)}
+.hospitalcard{background:linear-gradient(150deg,#1d4ed8,#38bdf8)}
+.receptioncard{background:linear-gradient(150deg,#7c3aed,#c084fc)}
+.doctorcard{background:linear-gradient(150deg,#be185d,#fb7185)}
+.modetoggle{display:flex;gap:6px;justify-content:center;margin:10px 0 2px}
+.modetoggle a{padding:7px 14px;font-size:13px}"""
 
 JS_ALERT = """<script>
 // iPhone: WebAudio beeps are silenced by the silent switch, so the chime is a
@@ -472,13 +482,46 @@ setInterval(()=>{let el=document.getElementById('comenow');if(el&&soundOn&&!mute
 setTimeout(()=>location.reload(),60000);
 </script>"""
 
-def page(title, body, mode):
+def page(title, body, mode, role="landing", path="/"):
+    """Role-aware nav: patient never sees Reception/Doctor tabs and vice versa."""
+    other = "live" if mode == "demo" else "demo"
+    other_label = "Live clinic" if mode == "demo" else "Demo"
+    if role == "patient":
+        nav = (f'<nav><a class="btn btn2" href="/?mode={mode}">Home</a>'
+               f'<a class="btn" href="/patient?mode={mode}">Patient</a>'
+               f'<a class="btn btn2" href="/patient?mode={other}">{other_label}</a></nav>')
+    elif role == "hospital":
+        nav = (f'<nav><a class="btn btn2" href="/?mode={mode}">Home</a>'
+               f'<a class="btn{" btn2" if path != "/reception" else ""}" href="/reception?mode={mode}">Reception</a>'
+               f'<a class="btn{" btn2" if path != "/doctor" else ""}" href="/doctor?mode={mode}">Doctor</a>'
+               f'<a class="btn btn2" href="{path}?mode={other}">{other_label}</a></nav>')
+    else:  # landing: small Demo / Live clinic toggle only
+        nav = (f'<div class="modetoggle">'
+               f'<a class="btn{" btn2" if mode != "demo" else ""}" href="/?mode=demo">Demo</a>'
+               f'<a class="btn{" btn2" if mode != "live" else ""}" href="/?mode=live">Live clinic</a></div>')
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{CSS}</style></head>
 <body><div class="wrap"><header><h1>Clinic Token Queue</h1><div>Wait at home, come when your turn · ಮನೆಯಲ್ಲೇ ಕಾಯಿರಿ</div></header>
-<nav><a class="btn" href="/?mode={mode}">Patient</a><a class="btn btn2" href="/reception?mode={mode}">Reception</a>
-<a class="btn btn2" href="/doctor?mode={mode}">Doctor</a><a class="btn btn2" href="/?mode={'live' if mode=='demo' else 'demo'}">{'Live clinic' if mode=='demo' else 'Demo'}</a></nav>
+{nav}
 {body}</div></body></html>"""
+
+def landing_body(mode):
+    note = ("Demo sample queue - for testing" if mode == "demo"
+            else "Live clinic - today's real queue")
+    return f"""<div class="rolegrid">
+<a class="rolecard patientcard" href="/patient?mode={mode}"><span class="icon">🧑</span>
+<b>Login as Patient</b><span>Book token, select doctor, track your turn from home</span></a>
+<a class="rolecard hospitalcard" href="/hospital?mode={mode}"><span class="icon">🏥</span>
+<b>Login as Hospital</b><span>Reception and Doctor pages for clinic staff</span></a>
+</div><p class="small" style="text-align:center">{note}</p>"""
+
+def hospital_body(mode):
+    return f"""<div class="rolegrid">
+<a class="rolecard receptioncard" href="/reception?mode={mode}"><span class="icon">🛎️</span>
+<b>Reception</b><span>Walk-ins, patient list, fees, doctors</span></a>
+<a class="rolecard doctorcard" href="/doctor?mode={mode}"><span class="icon">🩺</span>
+<b>Doctor</b><span>Call next patient for your queue</span></a>
+</div><p class="small" style="text-align:center">{'Demo sample queue' if mode == 'demo' else 'Live clinic'}</p>"""
 
 def wa_link(p, text):
     return f"https://wa.me/91{p['phone']}?text={quote(text)}"
@@ -575,38 +618,38 @@ def application(environ, start_response):
                         form.get("email", ""), form.get("distance_km", 5), form.get("travel_mins") or None,
                         "home", doctor_id)
                     msg = mail_msg or "Token booked. Add email next time for confirmation mail."
-                    out = page("Clinic Token Queue", patient_body(conn, mode, msg, (p, c)), mode)
+                    out = page("Clinic Token Queue", patient_body(conn, mode, msg, (p, c)), mode, "patient", "/patient")
                 except ValueError as e:
-                    out = page("Clinic Token Queue", patient_body(conn, mode, str(e), doctor_id=doctor_id), mode)
+                    out = page("Clinic Token Queue", patient_body(conn, mode, str(e), doctor_id=doctor_id), mode, "patient", "/patient")
             elif path == "/walkin":
                 try:
                     p, c, state, _ = book_patient(conn, mode, form.get("name"), form.get("phone"),
                                                   form.get("email", ""), 0, 0, "walkin", doctor_id)
                     out = page("Reception", reception_body(
                         conn, mode, f"Walk-in token {p['token']} added for {doctor_label(p)}. At clinic.",
-                        doctor_id=p["doctor_id"]), mode)
+                        doctor_id=p["doctor_id"]), mode, "hospital", "/reception")
                 except ValueError as e:
-                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode)
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode, "hospital", "/reception")
             elif path == "/add_doctor":
                 try:
                     d = add_doctor(conn, mode, form.get("doctor_name"), form.get("specialty"))
                     out = page("Reception", reception_body(
-                        conn, mode, f"Doctor added: {doctor_label(d)}", doctor_id=d["id"]), mode)
+                        conn, mode, f"Doctor added: {doctor_label(d)}", doctor_id=d["id"]), mode, "hospital", "/reception")
                 except ValueError as e:
-                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode)
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode, "hospital", "/reception")
             elif path == "/edit_doctor":
                 try:
                     d = edit_doctor(conn, mode, doctor_id, form.get("doctor_name"), form.get("specialty"))
                     out = page("Reception", reception_body(
-                        conn, mode, f"Doctor updated: {doctor_label(d)}", doctor_id=d["id"]), mode)
+                        conn, mode, f"Doctor updated: {doctor_label(d)}", doctor_id=d["id"]), mode, "hospital", "/reception")
                 except ValueError as e:
-                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode)
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode, "hospital", "/reception")
             elif path == "/delete_doctor":
                 try:
                     delete_doctor(conn, mode, doctor_id)
-                    out = page("Reception", reception_body(conn, mode, "Doctor removed."), mode)
+                    out = page("Reception", reception_body(conn, mode, "Doctor removed."), mode, "hospital", "/reception")
                 except ValueError as e:
-                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode)
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode, "hospital", "/reception")
             elif path == "/action":
                 do_action(conn, mode, form.get("action"), form.get("token"), doctor_id)
                 dest = form.get("back", "/")
@@ -615,7 +658,12 @@ def application(environ, start_response):
             else:
                 status = "404 Not Found"; out = "Not found"
         elif path == "/":
-            out = page("Clinic Token Queue", patient_body(conn, mode, doctor_id=doctor_id), mode)
+            out = page("Clinic Token Queue", landing_body(mode), mode)
+        elif path == "/patient":
+            out = page("Clinic Token Queue", patient_body(conn, mode, doctor_id=doctor_id),
+                       mode, "patient", "/patient")
+        elif path == "/hospital":
+            out = page("Hospital", hospital_body(mode), mode, "hospital", "/hospital")
         elif path == "/track":
             token = int(qs.get("token", ["0"])[0] or 0)
             doctor = get_doctor(conn, mode, doctor_id)
@@ -623,15 +671,16 @@ def application(environ, start_response):
             p = next((r for r in state["rows"] if r["token"] == token), None)
             if not p:
                 out = page("Track", patient_body(conn, mode, "Token not found today for this doctor",
-                                                 doctor_id=doctor["id"]), mode)
+                                                 doctor_id=doctor["id"]), mode, "patient", "/patient")
             else:
-                out = page("Track token", patient_body(conn, mode, "", (p, calc_for(p, state))), mode)
+                out = page("Track token", patient_body(conn, mode, "", (p, calc_for(p, state))),
+                           mode, "patient", "/patient")
         elif path == "/reception":
             # doctor_id=all shows every doctor grouped; default shows all grouped too
             filt = None if doctor_id in (None, "", "all") else doctor_id
-            out = page("Reception", reception_body(conn, mode, doctor_id=filt) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed. Open with ?mode=live&pin=YOUR_PIN</div>", mode)
+            out = page("Reception", reception_body(conn, mode, doctor_id=filt) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed. Open with ?mode=live&pin=YOUR_PIN</div>", mode, "hospital", "/reception")
         elif path == "/doctor":
-            out = page("Doctor", doctor_body(conn, mode, doctor_id) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed.</div>", mode)
+            out = page("Doctor", doctor_body(conn, mode, doctor_id) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed.</div>", mode, "hospital", "/doctor")
         elif path == "/api/state":
             doctor = get_doctor(conn, mode, doctor_id)
             state = queue_state(conn, mode, doctor_id=doctor["id"])
