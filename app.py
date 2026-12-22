@@ -75,6 +75,33 @@ def add_doctor(conn, mode, name, specialty):
     return dict(conn.execute("SELECT * FROM doctors WHERE mode=? AND name=? AND specialty=?",
                              (mode, name, specialty)).fetchone())
 
+def edit_doctor(conn, mode, doctor_id, name, specialty):
+    name = (name or "").strip(); specialty = (specialty or "").strip()
+    if not name:
+        raise ValueError("Doctor name is required")
+    if not specialty:
+        raise ValueError("Doctor specialty is required")
+    if not name.lower().startswith("dr"):
+        name = "Dr. " + name
+    cur = conn.execute("UPDATE doctors SET name=?, specialty=? WHERE mode=? AND id=?",
+                       (name, specialty, mode, doctor_id))
+    conn.commit()
+    if not cur.rowcount:
+        raise ValueError("Doctor not found")
+    return dict(conn.execute("SELECT * FROM doctors WHERE id=?", (doctor_id,)).fetchone())
+
+def delete_doctor(conn, mode, doctor_id):
+    docs = ensure_doctors(conn, mode)
+    if len(docs) <= 1:
+        raise ValueError("Keep at least one doctor")
+    if conn.execute("SELECT COUNT(*) FROM patients WHERE mode=? AND doctor_id=?",
+                    (mode, doctor_id)).fetchone()[0]:
+        raise ValueError("This doctor has patients, so cannot remove. Edit the name instead.")
+    cur = conn.execute("DELETE FROM doctors WHERE mode=? AND id=?", (mode, doctor_id))
+    conn.commit()
+    if not cur.rowcount:
+        raise ValueError("Doctor not found")
+
 def db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -567,6 +594,19 @@ def application(environ, start_response):
                         conn, mode, f"Doctor added: {doctor_label(d)}", doctor_id=d["id"]), mode)
                 except ValueError as e:
                     out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode)
+            elif path == "/edit_doctor":
+                try:
+                    d = edit_doctor(conn, mode, doctor_id, form.get("doctor_name"), form.get("specialty"))
+                    out = page("Reception", reception_body(
+                        conn, mode, f"Doctor updated: {doctor_label(d)}", doctor_id=d["id"]), mode)
+                except ValueError as e:
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode)
+            elif path == "/delete_doctor":
+                try:
+                    delete_doctor(conn, mode, doctor_id)
+                    out = page("Reception", reception_body(conn, mode, "Doctor removed."), mode)
+                except ValueError as e:
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode)
             elif path == "/action":
                 do_action(conn, mode, form.get("action"), form.get("token"), doctor_id)
                 dest = form.get("back", "/")
@@ -639,7 +679,16 @@ def reception_body(conn, mode, msg="", doctor_id=None):
         state = queue_state(conn, mode, doctor_id=d["id"])
         body += (f"<div class='card'><b>{html.escape(doctor_label(d))}</b>"
                  f"<div class='small'>Now token {state['serving']['token'] if state['serving'] else '-'} · "
-                 f"Waiting {len(state['waiting'])} · Today {state['today_total']} · Fees pending {state['fees_pending']}</div>")
+                 f"Waiting {len(state['waiting'])} · Today {state['today_total']} · Fees pending {state['fees_pending']}</div>"
+                 f"<details><summary class='small'>Edit / remove doctor</summary>"
+                 f"<form method='post' action='/edit_doctor'><input type='hidden' name='mode' value='{mode}'>"
+                 f"<input type='hidden' name='doctor_id' value='{d['id']}'>"
+                 f"<div class='grid'><input name='doctor_name' required value=\"{html.escape(d['name'], quote=True)}\">"
+                 f"<input name='specialty' required value=\"{html.escape(d['specialty'], quote=True)}\"></div>"
+                 f"<button class='btn2'>Save doctor</button></form>"
+                 f"<form method='post' action='/delete_doctor' onsubmit=\"return confirm('Remove this doctor?')\">"
+                 f"<input type='hidden' name='mode' value='{mode}'><input type='hidden' name='doctor_id' value='{d['id']}'>"
+                 f"<button class='btn2'>Remove doctor</button></form></details>")
         if not state["rows"]:
             body += "<div class='small'>No patients today.</div>"
         for p in state["rows"]:
