@@ -1,6 +1,7 @@
 """Clinic Token Queue - standalone hosted version (stdlib only).
 
-Automatic confirmation email via Resend when RESEND_API_KEY + MAIL_FROM env set.
+Automatic confirmation email via Brevo when BREVO_API_KEY + MAIL_FROM_EMAIL env set
+(Resend fallback via RESEND_API_KEY + MAIL_FROM).
 Never hardcode API keys. Run: python3 app.py  (PORT env, default 5000)
 """
 import html, json, os, re, sqlite3, urllib.request, urllib.error
@@ -109,35 +110,74 @@ def confirmation_html(p, c, state):
 <p style="padding:12px;color:#334155">Live queue tracking: keep the Clinic Token Queue page open on your phone. Track token {p['token']} there.<br>
 Times are approximate and can change if the doctor takes longer.<br><b>Wait at home, come when your turn.</b><br>Thank you!</p></div>"""
 
-def send_confirmation_email(p, c, state, opener=None):
-    """Return (ok, message). Only ok after Resend API success."""
-    key = os.environ.get("RESEND_API_KEY", "").strip()
-    mail_from = os.environ.get("MAIL_FROM", "").strip()
-    if not p.get("email"):
-        return False, "No email given"
-    if not key or not mail_from:
-        return False, "Automatic mail not connected yet (RESEND_API_KEY / MAIL_FROM not set on server)"
-    payload = {
-        "from": mail_from, "to": [p["email"]],
-        "subject": f"Token {p['token']} confirmed - leave home by {fmt_time(c['leave'])}",
-        "html": confirmation_html(p, c, state),
-        "text": confirmation_text(p, c, state),
-    }
-    req = urllib.request.Request("https://api.resend.com/emails",
-        data=json.dumps(payload).encode(),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, method="POST")
+def _safe_provider_error(body, key=""):
+    """Short provider error text for display; never include the API key."""
+    text = ""
+    if body:
+        try:
+            data = json.loads(body)
+            if isinstance(data, dict):
+                text = str(data.get("message") or data.get("error") or data.get("code") or "")
+            if not text:
+                text = str(body)
+        except Exception:
+            text = str(body)
+    text = " ".join(text.split())[:200]
+    if key:
+        text = text.replace(key, "[key hidden]")
+    return text
+
+def _post_email(provider, url, payload, headers, key, email, opener=None):
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+        headers={**headers, "Content-Type": "application/json", "Accept": "application/json"}, method="POST")
     try:
         open_fn = opener or urllib.request.urlopen
         with open_fn(req, timeout=15) as resp:
             status = getattr(resp, "status", 200)
-            body = resp.read().decode() if hasattr(resp, "read") else ""
+            body = resp.read().decode(errors="replace") if hasattr(resp, "read") else ""
         if 200 <= status < 300:
-            return True, f"Confirmation mail sent to {p['email']}"
-        return False, f"Mail failed (Resend status {status})"
+            return True, f"Confirmation mail sent to {email}"
+        detail = _safe_provider_error(body, key)
+        return False, f"Mail failed ({provider} status {status})" + (f": {detail}" if detail else "")
     except urllib.error.HTTPError as e:
-        return False, f"Mail failed (Resend status {e.code}). Check API key / sender domain."
+        try:
+            body = e.read().decode(errors="replace") if e.fp else ""
+        except Exception:
+            body = ""
+        detail = _safe_provider_error(body, key)
+        return False, f"Mail failed ({provider} status {e.code})" + (f": {detail}" if detail else ". Check API key / verified sender.")
     except Exception as e:
-        return False, f"Mail failed: {e}"
+        return False, f"Mail failed: {_safe_provider_error(str(e), key)}"
+
+def send_confirmation_email(p, c, state, opener=None):
+    """Return (ok, message). Brevo first, Resend fallback. Only ok after API 2xx."""
+    if not p.get("email"):
+        return False, "No email given"
+    subject = f"Token {p['token']} confirmed - leave home by {fmt_time(c['leave'])}"
+    html_body = confirmation_html(p, c, state)
+    text_body = confirmation_text(p, c, state)
+
+    brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
+    from_email = os.environ.get("MAIL_FROM_EMAIL", "").strip()
+    from_name = os.environ.get("MAIL_FROM_NAME", "").strip() or "Clinic Token Queue"
+    if brevo_key and from_email:
+        payload = {
+            "sender": {"name": from_name, "email": from_email},
+            "to": [{"email": p["email"], "name": p["name"]}],
+            "subject": subject, "htmlContent": html_body, "textContent": text_body,
+        }
+        return _post_email("Brevo", "https://api.brevo.com/v3/smtp/email", payload,
+                           {"api-key": brevo_key}, brevo_key, p["email"], opener)
+
+    resend_key = os.environ.get("RESEND_API_KEY", "").strip()
+    mail_from = os.environ.get("MAIL_FROM", "").strip()
+    if resend_key and mail_from:
+        payload = {"from": mail_from, "to": [p["email"]], "subject": subject,
+                   "html": html_body, "text": text_body}
+        return _post_email("Resend", "https://api.resend.com/emails", payload,
+                           {"Authorization": f"Bearer {resend_key}"}, resend_key, p["email"], opener)
+
+    return False, "Automatic mail not connected yet (BREVO_API_KEY / MAIL_FROM_EMAIL not set on server)"
 
 def book_patient(conn, mode, name, phone, email="", distance_km=5, travel_mins=None, source="home"):
     name = (name or "").strip(); phone = re.sub(r"\D", "", phone or "")
