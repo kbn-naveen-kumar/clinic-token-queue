@@ -4,7 +4,7 @@ Automatic confirmation email via Gmail SMTP when GMAIL_USER + GMAIL_APP_PASSWORD
 env set (Brevo/Resend fallback if Gmail vars absent).
 Never hardcode passwords/API keys. Run: python3 app.py  (PORT env, default 5000)
 """
-import html, json, os, re, smtplib, sqlite3, urllib.request, urllib.error
+import hashlib, hmac, html, json, os, re, secrets, smtplib, sqlite3, urllib.request, urllib.error
 from email.message import EmailMessage
 from email.utils import formataddr
 from datetime import datetime, timedelta, timezone
@@ -108,6 +108,15 @@ def db():
     conn.execute("""CREATE TABLE IF NOT EXISTS doctors(
         id INTEGER PRIMARY KEY, mode TEXT, name TEXT, specialty TEXT,
         UNIQUE(mode, name, specialty))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS patient_accounts(
+        id INTEGER PRIMARY KEY, name TEXT, phone TEXT UNIQUE, email TEXT DEFAULT '',
+        password_hash TEXT, created TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS hospital_accounts(
+        id INTEGER PRIMARY KEY, hospital_name TEXT, login_id TEXT UNIQUE,
+        password_hash TEXT, created TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS sessions(
+        token_hash TEXT PRIMARY KEY, role TEXT, account_id INTEGER,
+        created TEXT, expires TEXT)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS patients(
         id INTEGER PRIMARY KEY, token INTEGER, day TEXT, mode TEXT, name TEXT,
         phone TEXT, email TEXT, distance_km REAL, travel_mins INTEGER,
@@ -126,6 +135,148 @@ def db():
                          (docs[0]["id"], mode))
     conn.commit()
     return conn
+
+# ---------- Accounts / sessions ----------
+SESSION_COOKIE = "clinic_session"
+SESSION_DAYS = 30
+
+def hash_password(password):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 200000)
+    return f"pbkdf2$200000${salt.hex()}${digest.hex()}"
+
+def verify_password(password, stored):
+    try:
+        algo, iters, salt_hex, hash_hex = stored.split("$")
+        if algo != "pbkdf2":
+            return False
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(),
+                                      bytes.fromhex(salt_hex), int(iters))
+        return hmac.compare_digest(digest.hex(), hash_hex)
+    except Exception:
+        return False
+
+def _clean_phone(phone):
+    digits = re.sub(r"\D", "", phone or "")
+    return digits[-10:] if len(digits) >= 10 else digits
+
+def _check_password(password):
+    if not password or len(password) < 6:
+        raise ValueError("Password must be at least 6 characters")
+
+def create_patient_account(conn, name, phone, email, password):
+    name = (name or "").strip(); phone = _clean_phone(phone)
+    email = (email or "").strip().lower()
+    if not name:
+        raise ValueError("Name is required")
+    if len(phone) != 10:
+        raise ValueError("Enter 10 digit mobile number")
+    if email and not EMAIL_RE.match(email):
+        raise ValueError("Enter correct email")
+    _check_password(password)
+    if conn.execute("SELECT 1 FROM patient_accounts WHERE phone=?", (phone,)).fetchone():
+        raise ValueError("This mobile is already registered. Please login.")
+    if email and conn.execute("SELECT 1 FROM patient_accounts WHERE email=?", (email,)).fetchone():
+        raise ValueError("This email is already registered. Please login.")
+    cur = conn.execute("INSERT INTO patient_accounts(name,phone,email,password_hash,created) VALUES(?,?,?,?,?)",
+                       (name, phone, email, hash_password(password), now().isoformat()))
+    conn.commit()
+    return dict(conn.execute("SELECT * FROM patient_accounts WHERE id=?", (cur.lastrowid,)).fetchone())
+
+def login_patient_account(conn, phone, password):
+    phone = _clean_phone(phone)
+    row = conn.execute("SELECT * FROM patient_accounts WHERE phone=?", (phone,)).fetchone()
+    if not row or not verify_password(password or "", row["password_hash"]):
+        raise ValueError("Wrong mobile or password. Please try again.")
+    return dict(row)
+
+def _hospital_login_id(identifier):
+    ident = (identifier or "").strip().lower()
+    if "@" in ident:
+        if not EMAIL_RE.match(ident):
+            raise ValueError("Enter correct email or 10 digit mobile number")
+        return ident
+    phone = _clean_phone(ident)
+    if len(phone) != 10:
+        raise ValueError("Enter correct email or 10 digit mobile number")
+    return phone
+
+def create_hospital_account(conn, hospital_name, identifier, password):
+    hospital_name = (hospital_name or "").strip()
+    if not hospital_name:
+        raise ValueError("Hospital name is required")
+    login_id = _hospital_login_id(identifier)
+    _check_password(password)
+    if conn.execute("SELECT 1 FROM hospital_accounts WHERE login_id=?", (login_id,)).fetchone():
+        raise ValueError("This email/mobile is already registered. Please login.")
+    cur = conn.execute("INSERT INTO hospital_accounts(hospital_name,login_id,password_hash,created) VALUES(?,?,?,?)",
+                       (hospital_name, login_id, hash_password(password), now().isoformat()))
+    conn.commit()
+    return dict(conn.execute("SELECT * FROM hospital_accounts WHERE id=?", (cur.lastrowid,)).fetchone())
+
+def login_hospital_account(conn, identifier, password):
+    try:
+        login_id = _hospital_login_id(identifier)
+    except ValueError:
+        raise ValueError("Wrong email/mobile or password. Please try again.")
+    row = conn.execute("SELECT * FROM hospital_accounts WHERE login_id=?", (login_id,)).fetchone()
+    if not row or not verify_password(password or "", row["password_hash"]):
+        raise ValueError("Wrong email/mobile or password. Please try again.")
+    return dict(row)
+
+def create_session(conn, role, account_id):
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    conn.execute("INSERT INTO sessions(token_hash,role,account_id,created,expires) VALUES(?,?,?,?,?)",
+                 (token_hash, role, account_id, now().isoformat(),
+                  (now() + timedelta(days=SESSION_DAYS)).isoformat()))
+    conn.commit()
+    return token
+
+def _cookie_token(environ):
+    for part in (environ.get("HTTP_COOKIE") or "").split(";"):
+        if "=" in part:
+            k, v = part.strip().split("=", 1)
+            if k == SESSION_COOKIE:
+                return v
+    return ""
+
+def session_account(conn, environ, role):
+    token = _cookie_token(environ)
+    if not token:
+        return None
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    row = conn.execute("SELECT * FROM sessions WHERE token_hash=? AND role=?",
+                       (token_hash, role)).fetchone()
+    if not row:
+        return None
+    try:
+        if datetime.fromisoformat(row["expires"]) < now():
+            conn.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,)); conn.commit()
+            return None
+    except Exception:
+        return None
+    table = "patient_accounts" if role == "patient" else "hospital_accounts"
+    acct = conn.execute(f"SELECT * FROM {table} WHERE id=?", (row["account_id"],)).fetchone()
+    return dict(acct) if acct else None
+
+def delete_session(conn, environ):
+    token = _cookie_token(environ)
+    if token:
+        conn.execute("DELETE FROM sessions WHERE token_hash=?",
+                     (hashlib.sha256(token.encode()).hexdigest(),))
+        conn.commit()
+
+def session_cookie_header(environ, token):
+    secure = "; Secure" if (environ.get("HTTPS") == "on" or
+              environ.get("HTTP_X_FORWARDED_PROTO") == "https") else ""
+    return (f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; "
+            f"Max-Age={SESSION_DAYS * 86400}{secure}")
+
+def clear_cookie_header(environ):
+    secure = "; Secure" if (environ.get("HTTPS") == "on" or
+              environ.get("HTTP_X_FORWARDED_PROTO") == "https") else ""
+    return f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}"
 
 def travel_from_distance(km):
     return max(1, round(float(km) * 3))  # approx 3 min/km city traffic
@@ -495,10 +646,10 @@ def page(title, body, mode, role="landing", path="/"):
                f'<a class="btn{" btn2" if path != "/reception" else ""}" href="/reception?mode={mode}">Reception</a>'
                f'<a class="btn{" btn2" if path != "/doctor" else ""}" href="/doctor?mode={mode}">Doctor</a>'
                f'<a class="btn btn2" href="{path}?mode={other}">{other_label}</a></nav>')
-    else:  # landing: small Demo / Live clinic toggle only
+    else:  # landing / auth: small Demo / Live clinic toggle, stays on same page
         nav = (f'<div class="modetoggle">'
-               f'<a class="btn{" btn2" if mode != "demo" else ""}" href="/?mode=demo">Demo</a>'
-               f'<a class="btn{" btn2" if mode != "live" else ""}" href="/?mode=live">Live clinic</a></div>')
+               f'<a class="btn{" btn2" if mode != "demo" else ""}" href="{path}?mode=demo">Demo</a>'
+               f'<a class="btn{" btn2" if mode != "live" else ""}" href="{path}?mode=live">Live clinic</a></div>')
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{CSS}</style></head>
 <body><div class="wrap"><header><h1>Clinic Token Queue</h1><div>Wait at home, come when your turn · ಮನೆಯಲ್ಲೇ ಕಾಯಿರಿ</div></header>
@@ -509,14 +660,58 @@ def landing_body(mode):
     note = ("Demo sample queue - for testing" if mode == "demo"
             else "Live clinic - today's real queue")
     return f"""<div class="rolegrid">
-<a class="rolecard patientcard" href="/patient?mode={mode}"><span class="icon">🧑</span>
+<a class="rolecard patientcard" href="/patient/login?mode={mode}"><span class="icon">🧑</span>
 <b>Login as Patient</b><span>Book token, select doctor, track your turn from home</span></a>
-<a class="rolecard hospitalcard" href="/hospital?mode={mode}"><span class="icon">🏥</span>
+<a class="rolecard hospitalcard" href="/hospital/login?mode={mode}"><span class="icon">🏥</span>
 <b>Login as Hospital</b><span>Reception and Doctor pages for clinic staff</span></a>
 </div><p class="small" style="text-align:center">{note}</p>"""
 
-def hospital_body(mode):
-    return f"""<div class="rolegrid">
+def account_banner(mode, label):
+    return (f"<div class='card'><div class='row' style='border:0;padding:0'>"
+            f"<b>{html.escape(label)}</b>"
+            f"<form method='post' action='/logout'><input type='hidden' name='mode' value='{mode}'>"
+            f"<button class='btn2'>Logout</button></form></div></div>")
+
+def auth_body(role, kind, mode, msg="", values=None):
+    """kind: login|signup. Compact phone-first form; mode preserved."""
+    v = values or {}
+    def val(k):
+        return html.escape(str(v.get(k, "")), quote=True)
+    err = f"<p class='err'>{html.escape(msg)}</p>" if msg else ""
+    if role == "patient" and kind == "signup":
+        return f"""<div class='card'><h3>Patient Sign Up</h3>{err}
+        <form method="post" action="/patient/signup"><input type="hidden" name="mode" value="{mode}">
+        <label>Name</label><input name="name" required value="{val('name')}" autocomplete="name">
+        <label>Mobile</label><input name="phone" required inputmode="tel" value="{val('phone')}" autocomplete="tel">
+        <label>Email (optional)</label><input name="email" type="email" value="{val('email')}" autocomplete="email">
+        <label>Password</label><input name="password" type="password" required autocomplete="new-password">
+        <button style="width:100%">Sign Up</button></form>
+        <p class='small'>Already have account? <a href="/patient/login?mode={mode}">Patient Login</a></p></div>"""
+    if role == "patient":
+        return f"""<div class='card'><h3>Patient Login</h3>{err}
+        <form method="post" action="/patient/login"><input type="hidden" name="mode" value="{mode}">
+        <label>Mobile</label><input name="phone" required inputmode="tel" value="{val('phone')}" autocomplete="tel">
+        <label>Password</label><input name="password" type="password" required autocomplete="current-password">
+        <button style="width:100%">Login</button></form>
+        <p class='small'>New patient? <a href="/patient/signup?mode={mode}">Sign up</a></p></div>"""
+    if kind == "signup":
+        return f"""<div class='card'><h3>Hospital Sign Up</h3>{err}
+        <form method="post" action="/hospital/signup"><input type="hidden" name="mode" value="{mode}">
+        <label>Hospital name</label><input name="hospital_name" required value="{val('hospital_name')}">
+        <label>Email or mobile</label><input name="identifier" required value="{val('identifier')}" autocomplete="username">
+        <label>Password</label><input name="password" type="password" required autocomplete="new-password">
+        <button style="width:100%">Sign Up</button></form>
+        <p class='small'>Already have account? <a href="/hospital/login?mode={mode}">Hospital Login</a></p></div>"""
+    return f"""<div class='card'><h3>Hospital Login</h3>{err}
+    <form method="post" action="/hospital/login"><input type="hidden" name="mode" value="{mode}">
+    <label>Email or mobile</label><input name="identifier" required value="{val('identifier')}" autocomplete="username">
+    <label>Password</label><input name="password" type="password" required autocomplete="current-password">
+    <button style="width:100%">Login</button></form>
+    <p class='small'>New hospital? <a href="/hospital/signup?mode={mode}">Sign up</a></p></div>"""
+
+def hospital_body(mode, hospital=None):
+    banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
+    return banner + f"""<div class="rolegrid">
 <a class="rolecard receptioncard" href="/reception?mode={mode}"><span class="icon">🛎️</span>
 <b>Reception</b><span>Walk-ins, patient list, fees, doctors</span></a>
 <a class="rolecard doctorcard" href="/doctor?mode={mode}"><span class="icon">🩺</span>
@@ -540,7 +735,7 @@ def doctor_chips(mode, docs, selected_id, path):
         out += f'<a class="{cls}" href="{path}?mode={mode}&doctor_id={d["id"]}">{html.escape(d["name"])}</a>'
     return out + "</div>"
 
-def patient_body(conn, mode, msg="", booked=None, doctor_id=None):
+def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None):
     if booked:
         doctor_id = booked[0].get("doctor_id", doctor_id)
     doctor = get_doctor(conn, mode, doctor_id)
@@ -552,7 +747,8 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None):
         now_tok = ds["serving"]["token"] if ds["serving"] else "-"
         board += (f"<div class='docline'><b>{html.escape(doctor_label(d))}</b> · "
                   f"Now token {now_tok} · Waiting {len(ds['waiting'])}</div>")
-    body = (f"<div class='card'><div class='small'>Now serving / ಈಗಿನ ಟೋಕನ್ · {html.escape(doctor_label(doctor))}</div>"
+    body = account_banner(mode, f"Hello {account['name']}") if account else ""
+    body += (f"<div class='card'><div class='small'>Now serving / ಈಗಿನ ಟೋಕನ್ · {html.escape(doctor_label(doctor))}</div>"
             f"<div class='big'>Token {serving}</div>"
             f"<div class='small'>Waiting: {len(state['waiting'])} · Today total: {state['today_total']} · "
             f"{'Demo sample queue' if mode=='demo' else 'Live clinic'}</div>{board}</div>")
@@ -572,9 +768,9 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None):
     body += f"""<div class='card'><h3>Book token from home</h3><form method="post" action="/book">
     <input type="hidden" name="mode" value="{mode}">
     <label>Select doctor</label><select name="doctor_id">{opts}</select>
-    <div class="grid"><div><label>Name</label><input name="name" required></div>
-    <div><label>Mobile</label><input name="phone" inputmode="tel" required></div></div>
-    <label>Email (confirmation mail)</label><input name="email" type="email" placeholder="you@example.com">
+    <div class="grid"><div><label>Name</label><input name="name" required value="{html.escape(account['name'], quote=True) if account else ''}"></div>
+    <div><label>Mobile</label><input name="phone" inputmode="tel" required value="{html.escape(account['phone'], quote=True) if account else ''}"></div></div>
+    <label>Email (confirmation mail)</label><input name="email" type="email" placeholder="you@example.com" value="{html.escape(account.get('email') or '', quote=True) if account else ''}">
     <div class="grid"><div><label>Distance km</label><select name="distance_km">
     <option value="1.5">Near 1-2 km</option><option value="5" selected>5 km</option><option value="10">10 km</option><option value="15">15 km+</option></select></div>
     <div><label>Travel mins (optional)</label><input name="travel_mins" type="number" min="1" placeholder="Auto"></div></div>
@@ -602,6 +798,12 @@ def application(environ, start_response):
     if mode == "demo":
         seed_demo(conn)
     status, ctype, out = "200 OK", "text/html; charset=utf-8", ""
+    extra_headers = []
+    patient_acct = session_account(conn, environ, "patient")
+    hospital_acct = session_account(conn, environ, "hospital")
+    def redirect(loc, headers=None):
+        start_response("303 See Other", [("Location", loc)] + (headers or []))
+        return [b""]
     try:
         if environ["REQUEST_METHOD"] == "POST":
             length = int(environ.get("CONTENT_LENGTH") or 0)
@@ -612,75 +814,121 @@ def application(environ, start_response):
             doctor_id = form.get("doctor_id", doctor_id)
             if mode == "demo":
                 seed_demo(conn)
-            if path == "/book":
+            if path in ("/patient/signup", "/patient/login", "/hospital/signup", "/hospital/login"):
+                role = "patient" if path.startswith("/patient/") else "hospital"
+                kind = path.rsplit("/", 1)[1]
+                try:
+                    if role == "patient" and kind == "signup":
+                        acct = create_patient_account(conn, form.get("name"), form.get("phone"),
+                                                      form.get("email", ""), form.get("password", ""))
+                    elif role == "patient":
+                        acct = login_patient_account(conn, form.get("phone"), form.get("password", ""))
+                    elif kind == "signup":
+                        acct = create_hospital_account(conn, form.get("hospital_name"),
+                                                       form.get("identifier"), form.get("password", ""))
+                    else:
+                        acct = login_hospital_account(conn, form.get("identifier"), form.get("password", ""))
+                    token = create_session(conn, role, acct["id"])
+                    dest = "/patient" if role == "patient" else "/hospital"
+                    return redirect(f"{dest}?mode={mode}",
+                                    [("Set-Cookie", session_cookie_header(environ, token))])
+                except ValueError as e:
+                    title = ("Patient " if role == "patient" else "Hospital ") + ("Sign Up" if kind == "signup" else "Login")
+                    out = page(title, auth_body(role, kind, mode, str(e), form), mode, "landing", path)
+            elif path == "/logout":
+                delete_session(conn, environ)
+                return redirect(f"/?mode={mode}",
+                                [("Set-Cookie", clear_cookie_header(environ))])
+            elif path == "/book" and not patient_acct:
+                return redirect(f"/patient/login?mode={mode}")
+            elif path in ("/walkin", "/add_doctor", "/edit_doctor", "/delete_doctor", "/action") and not hospital_acct:
+                return redirect(f"/hospital/login?mode={mode}")
+            elif path == "/book":
                 try:
                     p, c, state, mail_msg = book_patient(conn, mode, form.get("name"), form.get("phone"),
                         form.get("email", ""), form.get("distance_km", 5), form.get("travel_mins") or None,
                         "home", doctor_id)
                     msg = mail_msg or "Token booked. Add email next time for confirmation mail."
-                    out = page("Clinic Token Queue", patient_body(conn, mode, msg, (p, c)), mode, "patient", "/patient")
+                    out = page("Clinic Token Queue", patient_body(conn, mode, msg, (p, c), account=patient_acct), mode, "patient", "/patient")
                 except ValueError as e:
-                    out = page("Clinic Token Queue", patient_body(conn, mode, str(e), doctor_id=doctor_id), mode, "patient", "/patient")
+                    out = page("Clinic Token Queue", patient_body(conn, mode, str(e), doctor_id=doctor_id, account=patient_acct), mode, "patient", "/patient")
             elif path == "/walkin":
                 try:
                     p, c, state, _ = book_patient(conn, mode, form.get("name"), form.get("phone"),
                                                   form.get("email", ""), 0, 0, "walkin", doctor_id)
                     out = page("Reception", reception_body(
                         conn, mode, f"Walk-in token {p['token']} added for {doctor_label(p)}. At clinic.",
-                        doctor_id=p["doctor_id"]), mode, "hospital", "/reception")
+                        doctor_id=p["doctor_id"], hospital=hospital_acct), mode, "hospital", "/reception")
                 except ValueError as e:
-                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode, "hospital", "/reception")
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id, hospital=hospital_acct), mode, "hospital", "/reception")
             elif path == "/add_doctor":
                 try:
                     d = add_doctor(conn, mode, form.get("doctor_name"), form.get("specialty"))
                     out = page("Reception", reception_body(
-                        conn, mode, f"Doctor added: {doctor_label(d)}", doctor_id=d["id"]), mode, "hospital", "/reception")
+                        conn, mode, f"Doctor added: {doctor_label(d)}", doctor_id=d["id"], hospital=hospital_acct), mode, "hospital", "/reception")
                 except ValueError as e:
-                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode, "hospital", "/reception")
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id, hospital=hospital_acct), mode, "hospital", "/reception")
             elif path == "/edit_doctor":
                 try:
                     d = edit_doctor(conn, mode, doctor_id, form.get("doctor_name"), form.get("specialty"))
                     out = page("Reception", reception_body(
-                        conn, mode, f"Doctor updated: {doctor_label(d)}", doctor_id=d["id"]), mode, "hospital", "/reception")
+                        conn, mode, f"Doctor updated: {doctor_label(d)}", doctor_id=d["id"], hospital=hospital_acct), mode, "hospital", "/reception")
                 except ValueError as e:
-                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode, "hospital", "/reception")
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id, hospital=hospital_acct), mode, "hospital", "/reception")
             elif path == "/delete_doctor":
                 try:
                     delete_doctor(conn, mode, doctor_id)
-                    out = page("Reception", reception_body(conn, mode, "Doctor removed."), mode, "hospital", "/reception")
+                    out = page("Reception", reception_body(conn, mode, "Doctor removed.", hospital=hospital_acct), mode, "hospital", "/reception")
                 except ValueError as e:
-                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id), mode, "hospital", "/reception")
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=doctor_id, hospital=hospital_acct), mode, "hospital", "/reception")
             elif path == "/action":
                 do_action(conn, mode, form.get("action"), form.get("token"), doctor_id)
                 dest = form.get("back", "/")
                 loc = f"{dest}?mode={mode}" + (f"&doctor_id={doctor_id}" if doctor_id else "")
-                start_response("303 See Other", [("Location", loc)]); return [b""]
+                return redirect(loc)
             else:
                 status = "404 Not Found"; out = "Not found"
         elif path == "/":
             out = page("Clinic Token Queue", landing_body(mode), mode)
+        elif path in ("/patient/login", "/patient/signup", "/hospital/login", "/hospital/signup"):
+            role = "patient" if path.startswith("/patient/") else "hospital"
+            kind = path.rsplit("/", 1)[1]
+            if (role == "patient" and patient_acct) or (role == "hospital" and hospital_acct):
+                return redirect(f"/{role}?mode={mode}")
+            title = ("Patient " if role == "patient" else "Hospital ") + ("Sign Up" if kind == "signup" else "Login")
+            out = page(title, auth_body(role, kind, mode), mode, "landing", path)
         elif path == "/patient":
-            out = page("Clinic Token Queue", patient_body(conn, mode, doctor_id=doctor_id),
+            if not patient_acct:
+                return redirect(f"/patient/login?mode={mode}")
+            out = page("Clinic Token Queue", patient_body(conn, mode, doctor_id=doctor_id, account=patient_acct),
                        mode, "patient", "/patient")
         elif path == "/hospital":
-            out = page("Hospital", hospital_body(mode), mode, "hospital", "/hospital")
+            if not hospital_acct:
+                return redirect(f"/hospital/login?mode={mode}")
+            out = page("Hospital", hospital_body(mode, hospital_acct), mode, "hospital", "/hospital")
         elif path == "/track":
+            if not patient_acct:
+                return redirect(f"/patient/login?mode={mode}")
             token = int(qs.get("token", ["0"])[0] or 0)
             doctor = get_doctor(conn, mode, doctor_id)
             state = queue_state(conn, mode, doctor_id=doctor["id"])
             p = next((r for r in state["rows"] if r["token"] == token), None)
             if not p:
                 out = page("Track", patient_body(conn, mode, "Token not found today for this doctor",
-                                                 doctor_id=doctor["id"]), mode, "patient", "/patient")
+                                                 doctor_id=doctor["id"], account=patient_acct), mode, "patient", "/patient")
             else:
-                out = page("Track token", patient_body(conn, mode, "", (p, calc_for(p, state))),
+                out = page("Track token", patient_body(conn, mode, "", (p, calc_for(p, state)), account=patient_acct),
                            mode, "patient", "/patient")
         elif path == "/reception":
+            if not hospital_acct:
+                return redirect(f"/hospital/login?mode={mode}")
             # doctor_id=all shows every doctor grouped; default shows all grouped too
             filt = None if doctor_id in (None, "", "all") else doctor_id
-            out = page("Reception", reception_body(conn, mode, doctor_id=filt) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed. Open with ?mode=live&pin=YOUR_PIN</div>", mode, "hospital", "/reception")
+            out = page("Reception", reception_body(conn, mode, doctor_id=filt, hospital=hospital_acct) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed. Open with ?mode=live&pin=YOUR_PIN</div>", mode, "hospital", "/reception")
         elif path == "/doctor":
-            out = page("Doctor", doctor_body(conn, mode, doctor_id) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed.</div>", mode, "hospital", "/doctor")
+            if not hospital_acct:
+                return redirect(f"/hospital/login?mode={mode}")
+            out = page("Doctor", doctor_body(conn, mode, doctor_id, hospital_acct) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed.</div>", mode, "hospital", "/doctor")
         elif path == "/api/state":
             doctor = get_doctor(conn, mode, doctor_id)
             state = queue_state(conn, mode, doctor_id=doctor["id"])
@@ -702,16 +950,17 @@ def application(environ, start_response):
             status = "404 Not Found"; out = "Not found"
     finally:
         conn.close()
-    start_response(status, [("Content-Type", ctype)])
+    start_response(status, [("Content-Type", ctype)] + extra_headers)
     return [out.encode()]
 
-def reception_body(conn, mode, msg="", doctor_id=None):
+def reception_body(conn, mode, msg="", doctor_id=None, hospital=None):
     """Grouped by doctor; doctor_id filters to one doctor."""
     all_state = queue_state(conn, mode)
     docs = all_state["doctors"]
     shown = [d for d in docs if doctor_id in (None, "", "all") or str(d["id"]) == str(doctor_id)]
     sel = shown[0]["id"] if len(shown) == 1 else None
-    body = (f"<div class='card'><b>Reception</b><div class='small'>Waiting {len(all_state['waiting'])} · "
+    body = account_banner(mode, hospital["hospital_name"]) if hospital else ""
+    body += (f"<div class='card'><b>Reception</b><div class='small'>Waiting {len(all_state['waiting'])} · "
             f"Today {all_state['today_total']} · Fees pending {all_state['fees_pending']}</div>"
             f"{doctor_chips(mode, docs, sel, '/reception')}"
             f"<div class='chips'><a class='btn{' btn2' if sel else ''}' href='/reception?mode={mode}&doctor_id=all'>All doctors</a></div>"
@@ -753,12 +1002,13 @@ def reception_body(conn, mode, msg="", doctor_id=None):
         body += f"""<form method="post" action="/action"><input type="hidden" name="mode" value="demo"><input type="hidden" name="back" value="/reception"><button name="action" value="reset_demo" class="btn2">Reset demo</button></form>"""
     return body
 
-def doctor_body(conn, mode, doctor_id=None):
+def doctor_body(conn, mode, doctor_id=None, hospital=None):
     doctor = get_doctor(conn, mode, doctor_id)
     state = queue_state(conn, mode, doctor_id=doctor["id"])
     serving = state["serving"]
     nxt = ", ".join(str(r["token"]) for r in state["waiting"][:5]) or "None"
-    return f"""<div class='card'><div class='small'>Select doctor</div>
+    banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
+    return banner + f"""<div class='card'><div class='small'>Select doctor</div>
     {doctor_chips(mode, state['doctors'], doctor['id'], '/doctor')}
     <div class='small'>{html.escape(doctor_label(doctor))} · Now serving</div>
     <div class='big'>{'Token '+str(serving['token'])+' · '+html.escape(serving['name']) if serving else 'No patient in room'}</div>

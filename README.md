@@ -6,12 +6,22 @@ x average consultation time (default 7 mins, learned from completed visits).
 Reception walk-ins/fees/absent-recall, doctor Next/Complete/Absent, WhatsApp manual
 buttons, sound/voice/vibration alert on patient page. Demo queue separate; live starts empty.
 
-**Role landing page:** `/` shows two big cards - **Login as Patient** (`/patient`:
-book token, select doctor, track, sound alert; nav Home/Patient only) and **Login as
-Hospital** (`/hospital`: Reception and Doctor cards; staff pages nav Home/Reception/
-Doctor). Existing `/reception` and `/doctor` URLs keep working. Small Demo / Live
-clinic toggle on the landing page; `?mode=live` is preserved through every role link
-and nav toggle (default demo).
+**Role landing page:** `/` shows two big cards - **Login as Patient** and **Login as
+Hospital**. Small Demo / Live clinic toggle on the landing page; `?mode=live` is
+preserved through every role link, auth form and nav toggle (default demo).
+
+**Accounts (signup before login):** Patient: **New patient? Sign up** with name,
+mobile, optional email and password, then login with mobile + password. Booking page
+prefills name/mobile/email and has Logout. Hospital: **New hospital? Sign up** with
+hospital name, email-or-mobile and password, then login with that email/mobile +
+password; hospital hub/Reception/Doctor show the hospital name and Logout.
+`/patient`, `/track`, `/book` need a patient session; `/hospital`, `/reception`,
+`/doctor` and staff POSTs (walk-in, add/edit/remove doctor, queue actions) need a
+hospital session - signed-out visits redirect to the matching login page. Passwords
+are stored only as salted PBKDF2-HMAC hashes; sessions are random tokens (hashed in
+DB) in an HttpOnly, SameSite=Lax cookie (Secure on HTTPS), 30 days. Duplicate
+mobile/email and wrong-password errors are shown clearly. Demo queue still works
+after signup. Note: one browser holds one session at a time (patient or hospital).
 
 **Multi-doctor:** patient selects doctor at booking (default list: Dr. Rao - General
 Physician, Dr. Priya - Child Specialist, Dr. Kumar - Skin Specialist, Dr. Sneha - Eye
