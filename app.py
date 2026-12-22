@@ -284,13 +284,44 @@ nav{display:flex;gap:6px;margin:8px 0}nav a{flex:1}.row{display:flex;justify-con
 .small{font-size:13px;color:#115e59}.ok{color:#15803d;font-weight:700}.err{color:#b91c1c;font-weight:700}"""
 
 JS_ALERT = """<script>
-let soundOn=false,muted=false,alerted=false;
-function beep(){try{let ctx=new (window.AudioContext||window.webkitAudioContext)();[660,880,990].forEach((f,i)=>{let o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=f;o.connect(g);g.connect(ctx.destination);g.gain.value=.25;o.start(ctx.currentTime+i*.22);o.stop(ctx.currentTime+i*.22+.2)})}catch(e){}}
-function voice(){try{let u=new SpeechSynthesisUtterance('Your token is near. Please leave home now.');u.lang='en-IN';speechSynthesis.speak(u)}catch(e){}}
-function fireAlert(){if(muted)return;beep();voice();if(navigator.vibrate)navigator.vibrate([300,150,300])}
-function enableSound(){soundOn=true;muted=false;document.getElementById('soundstate').textContent='Sound alert on';fireAlert()}
-function testSound(){soundOn=true;muted=false;fireAlert()}
-function muteSound(){muted=true;soundOn=false;try{speechSynthesis.cancel()}catch(e){}document.getElementById('soundstate').textContent='Sound muted'}
+// iPhone: WebAudio beeps are silenced by the silent switch, so the chime is a
+// generated WAV played through an HTMLAudio (media) element instead.
+let soundOn=false,muted=false,alerted=false,chimeAudio=null;
+function setState(t){let el=document.getElementById('soundstate');if(el)el.textContent=t}
+function chimeURI(){ // 3-note WAV (660/880/990 Hz) built in-page, no external file
+  let rate=8000,notes=[660,880,990],per=Math.floor(rate*.22),n=per*notes.length;
+  let buf=new ArrayBuffer(44+n*2),v=new DataView(buf);
+  let ws=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  ws(0,'RIFF');v.setUint32(4,36+n*2,true);ws(8,'WAVEfmt ');v.setUint32(16,16,true);
+  v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);
+  v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
+  ws(36,'data');v.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){let f=notes[Math.floor(i/per)],t=(i%per)/per;
+    let env=Math.min(1,t*8)*Math.min(1,(1-t)*4); // soft attack/decay, no clicks
+    v.setInt16(44+i*2,Math.round(Math.sin(2*Math.PI*f*i/rate)*env*26000),true)}
+  let bytes=new Uint8Array(buf),bin='';
+  for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  return 'data:audio/wav;base64,'+btoa(bin)}
+function getAudio(){if(!chimeAudio){chimeAudio=new Audio(chimeURI());chimeAudio.preload='auto';chimeAudio.volume=1}return chimeAudio}
+function playChime(){try{let a=getAudio();a.pause();a.currentTime=0;
+  let p=a.play(); // called synchronously inside the tap so iPhone allows it
+  if(p&&p.catch)p.catch(()=>setState('Sound blocked - tap Enable sound again'));
+  return true}catch(e){setState('Sound blocked - tap Enable sound again');return false}}
+function voice(){try{let u=new SpeechSynthesisUtterance('Your token is near. Please leave home now.');
+  u.lang='en-IN';u.rate=.95;u.volume=1;
+  let vs=speechSynthesis.getVoices().filter(x=>x.lang&&x.lang.toLowerCase().indexOf('en-in')===0);
+  if(vs.length)u.voice=vs[0];
+  speechSynthesis.cancel();speechSynthesis.resume();speechSynthesis.speak(u)}catch(e){}}
+function fireAlert(){if(muted)return;playChime();
+  if(navigator.vibrate)navigator.vibrate([300,150,300]); // Android; iPhone has no vibration API
+  setTimeout(()=>{if(!muted)voice()},750)} // voice right after the chime
+function enableSound(){soundOn=true;muted=false;setState('Sound alert on');fireAlert()}
+function testSound(){soundOn=true;muted=false;setState('Sound alert on');fireAlert()}
+function muteSound(){muted=true;soundOn=false;
+  try{if(chimeAudio)chimeAudio.pause()}catch(e){}
+  try{speechSynthesis.cancel()}catch(e){}
+  if(navigator.vibrate)navigator.vibrate(0);
+  setState('Sound muted')}
 setInterval(()=>{let el=document.getElementById('comenow');if(el&&soundOn&&!muted&&!alerted){alerted=true;fireAlert()}},5000);
 setTimeout(()=>location.reload(),60000);
 </script>"""
