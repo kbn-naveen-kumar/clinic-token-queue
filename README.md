@@ -13,8 +13,17 @@ preserved through every role link, auth form and nav toggle (default demo).
 **Accounts (signup before login):** Patient: **New patient? Sign up** with name,
 mobile, optional email and password, then login with mobile + password. Booking page
 prefills name/mobile/email and has Logout. Hospital: **New hospital? Sign up** with
-hospital name, optional area/city, email-or-mobile and password, then login with that email/mobile +
-password; hospital hub/Reception/Doctor show the hospital name and Logout.
+hospital name (required), area/city, phone, email, password (required; phone or
+email is the login, both can be given and either logs in), plus optional full
+address, open time, close time and Google Maps link. There is no fee field.
+Hospital hub and Reception show **Hospital details** with an **Edit hospital
+details** form (name can change; the patient link slug + QR stays the same).
+Patient pages via `/h/<slug>`, the select-hospital list and booking show hospital
+name + area + timing (Open-Close) + address/Maps link + phone when set, compact.
+Confirmation email/WhatsApp Hospital line includes the area. Demo **City Care
+Clinic** has a sample profile filled (Indiranagar, Bengaluru, 9:00 AM - 9:00 PM,
+address, phone, Maps link). Profile columns migrate automatically on existing DBs;
+phone must be 10 digits, email valid, times HH:MM, Maps link must be https.
 `/patient`, `/track`, `/book` need a patient session; `/hospital`, `/reception`,
 `/doctor` and staff POSTs (walk-in, add/edit/remove doctor, queue actions) need a
 hospital session - signed-out visits redirect to the matching login page. Passwords
