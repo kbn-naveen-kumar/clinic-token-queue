@@ -14,28 +14,30 @@ python3 app.py            # http://127.0.0.1:5000  (demo)
 python3 -m pytest tests -q
 ```
 
-## Automatic confirmation email (Brevo) - Naveen setup steps
-Automatic mail works only after these are set on the server. Never put the API key in code or chat.
-Brevo is used first; Resend remains only as a fallback if Brevo env vars are not set.
+## Automatic confirmation email (Gmail) - Naveen setup steps
+Automatic mail works only after these are set on the server. Booking -> confirmation
+mail goes automatically to whichever email the patient/client entered. Never put the
+App Password in code or chat. Gmail SMTP is used first; Brevo/Resend remain only as
+fallback if Gmail env vars are not set.
 
-1. Go to https://www.brevo.com and create a free account with your email.
-2. Verify your sender email: in Brevo, **Settings -> Senders & IP -> Senders -> Add a sender**,
-   enter name `Clinic Token Queue` and email `naveen200224@gmail.com`, then open the
-   verification mail Brevo sends to that inbox and click the verify link. The sender must
-   show as verified - after that, confirmation mail can go to any patient email.
-3. Create API key: **Settings -> SMTP & API -> API Keys -> Generate a new API key**.
-   Copy it once and keep it safe.
+1. Turn on **2-Step Verification** for `naveen200224@gmail.com`:
+   Google Account -> Security -> 2-Step Verification -> follow the steps.
+2. Open https://myaccount.google.com/apppasswords (sign in as naveen200224@gmail.com).
+3. Create an App Password named `Clinic Token Queue`. Google shows a 16-character
+   password once - copy it and keep it safe. This is NOT your Gmail password.
 4. On Render (service -> Environment -> Edit -> Add variable), set:
-   - `BREVO_API_KEY` = the key from step 3 (enter it there yourself, never in chat)
-   - `MAIL_FROM_EMAIL` = `naveen200224@gmail.com` (the verified sender from step 2)
+   - `GMAIL_USER` = `naveen200224@gmail.com`
+   - `GMAIL_APP_PASSWORD` = the 16-character App Password from step 3
+     (enter it there yourself, never in chat; spaces are OK, the app strips them)
    - `MAIL_FROM_NAME` = `Clinic Token Queue` (optional; this is the default)
    - Optional `STAFF_PIN` = a PIN so live Reception/Doctor pages need `?mode=live&pin=YOUR_PIN`
    Then **Save, rebuild, and deploy**.
 5. Book a token with a patient email and check that inbox. Page shows
-   "Confirmation mail sent" only after Brevo accepts it (2xx); otherwise it shows the
-   honest error with Brevo status and message.
-6. Free plan limits apply (check Brevo pricing page). If Brevo vars are removed, the app
-   falls back to Resend only if `RESEND_API_KEY` + `MAIL_FROM` are set.
+   "Confirmation mail sent" only after Gmail accepts it; otherwise it shows the
+   honest Gmail SMTP error (password never shown).
+6. Gmail sending limits apply (about 500 recipients/day for a normal Gmail account).
+   If Gmail vars are removed, the app falls back to Brevo (`BREVO_API_KEY` +
+   `MAIL_FROM_EMAIL`, verified sender) then Resend (`RESEND_API_KEY` + `MAIL_FROM`).
 
 ## PythonAnywhere deploy steps
 1. Create free account at pythonanywhere.com (username becomes your site name).
@@ -43,7 +45,7 @@ Brevo is used first; Resend remains only as a fallback if Brevo env vars are not
 3. Web tab -> Add a new web app -> Manual configuration -> Python 3.12.
 4. WSGI configuration file: replace contents with the `wsgi.py` from this project
    (adjust the project path if different), and set environment variables there or in Web tab:
-   `BREVO_API_KEY`, `MAIL_FROM_EMAIL`, optional `MAIL_FROM_NAME`, optional `STAFF_PIN`, optional `CLINIC_DB`.
+   `GMAIL_USER`, `GMAIL_APP_PASSWORD`, optional `MAIL_FROM_NAME`, optional `STAFF_PIN`, optional `CLINIC_DB`.
 5. Reload. Open `https://YOURUSERNAME.pythonanywhere.com/?mode=live`.
 6. Free sites need a monthly "Run until 1 month from today" click to stay live.
 7. Keep `clinic.db` when updating code - it holds patient/token data. Back it up from Files tab.

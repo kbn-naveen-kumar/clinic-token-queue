@@ -1,10 +1,12 @@
 """Clinic Token Queue - standalone hosted version (stdlib only).
 
-Automatic confirmation email via Brevo when BREVO_API_KEY + MAIL_FROM_EMAIL env set
-(Resend fallback via RESEND_API_KEY + MAIL_FROM).
-Never hardcode API keys. Run: python3 app.py  (PORT env, default 5000)
+Automatic confirmation email via Gmail SMTP when GMAIL_USER + GMAIL_APP_PASSWORD
+env set (Brevo/Resend fallback if Gmail vars absent).
+Never hardcode passwords/API keys. Run: python3 app.py  (PORT env, default 5000)
 """
-import html, json, os, re, sqlite3, urllib.request, urllib.error
+import html, json, os, re, smtplib, sqlite3, urllib.request, urllib.error
+from email.message import EmailMessage
+from email.utils import formataddr
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, quote
 from wsgiref.simple_server import make_server
@@ -149,17 +151,42 @@ def _post_email(provider, url, payload, headers, key, email, opener=None):
     except Exception as e:
         return False, f"Mail failed: {_safe_provider_error(str(e), key)}"
 
-def send_confirmation_email(p, c, state, opener=None):
-    """Return (ok, message). Brevo first, Resend fallback. Only ok after API 2xx."""
+def _send_gmail(p, subject, text_body, html_body, gmail_user, app_password, from_name, smtp_factory=None):
+    msg = EmailMessage()
+    msg["From"] = formataddr((from_name, gmail_user))
+    msg["To"] = formataddr((p["name"], p["email"]))
+    msg["Subject"] = subject
+    msg.set_content(text_body)
+    msg.add_alternative(html_body, subtype="html")
+    factory = smtp_factory or smtplib.SMTP_SSL
+    try:
+        with factory("smtp.gmail.com", 465, timeout=20) as server:
+            server.login(gmail_user, app_password)
+            server.send_message(msg)
+        return True, f"Confirmation mail sent to {p['email']}"
+    except Exception as e:
+        detail = _safe_provider_error(str(e), app_password)
+        if app_password:
+            detail = detail.replace(app_password, "[password hidden]")
+        hint = " Check GMAIL_USER / App Password (2-Step Verification on, App Password not Gmail password)." if isinstance(e, smtplib.SMTPAuthenticationError) else ""
+        return False, f"Mail failed (Gmail SMTP): {detail}{hint}" if detail else f"Mail failed (Gmail SMTP).{hint}"
+
+def send_confirmation_email(p, c, state, opener=None, smtp_factory=None):
+    """Return (ok, message). Gmail SMTP first, Brevo/Resend fallback. Only ok after send."""
     if not p.get("email"):
         return False, "No email given"
     subject = f"Token {p['token']} confirmed - leave home by {fmt_time(c['leave'])}"
     html_body = confirmation_html(p, c, state)
     text_body = confirmation_text(p, c, state)
+    from_name = os.environ.get("MAIL_FROM_NAME", "").strip() or "Clinic Token Queue"
+
+    gmail_user = os.environ.get("GMAIL_USER", "").strip()
+    gmail_pw = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
+    if gmail_user and gmail_pw:
+        return _send_gmail(p, subject, text_body, html_body, gmail_user, gmail_pw, from_name, smtp_factory)
 
     brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
     from_email = os.environ.get("MAIL_FROM_EMAIL", "").strip()
-    from_name = os.environ.get("MAIL_FROM_NAME", "").strip() or "Clinic Token Queue"
     if brevo_key and from_email:
         payload = {
             "sender": {"name": from_name, "email": from_email},
@@ -177,7 +204,7 @@ def send_confirmation_email(p, c, state, opener=None):
         return _post_email("Resend", "https://api.resend.com/emails", payload,
                            {"Authorization": f"Bearer {resend_key}"}, resend_key, p["email"], opener)
 
-    return False, "Automatic mail not connected yet (BREVO_API_KEY / MAIL_FROM_EMAIL not set on server)"
+    return False, "Automatic mail not connected yet (GMAIL_USER / GMAIL_APP_PASSWORD not set on server)"
 
 def book_patient(conn, mode, name, phone, email="", distance_km=5, travel_mins=None, source="home"):
     name = (name or "").strip(); phone = re.sub(r"\D", "", phone or "")
