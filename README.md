@@ -13,7 +13,7 @@ preserved through every role link, auth form and nav toggle (default demo).
 **Accounts (signup before login):** Patient: **New patient? Sign up** with name,
 mobile, optional email and password, then login with mobile + password. Booking page
 prefills name/mobile/email and has Logout. Hospital: **New hospital? Sign up** with
-hospital name, email-or-mobile and password, then login with that email/mobile +
+hospital name, optional area/city, email-or-mobile and password, then login with that email/mobile +
 password; hospital hub/Reception/Doctor show the hospital name and Logout.
 `/patient`, `/track`, `/book` need a patient session; `/hospital`, `/reception`,
 `/doctor` and staff POSTs (walk-in, add/edit/remove doctor, queue actions) need a
@@ -33,10 +33,32 @@ doctor list is present. Doctor screen selects a doctor and Next/Complete/Absent 
 only on that queue. Confirmation email/WhatsApp includes a bold-label Doctor line.
 Existing SQLite DBs migrate automatically (doctor_id column added, old patients go to
 the first doctor).
-Stdlib-only Python (no packages to install), SQLite storage.
+
+**Hospital own link + QR (isolation):** hospital sign-up creates a unique patient
+link from the hospital name, e.g. `/h/sunrise-hospital` (same name again gets
+`-2`, `-3`, ...). Hospital hub and Reception show **Your patient link + QR** with a
+Print QR button - print it in the hospital. Patient scans/opens the link: that
+hospital name (+ area) shows automatically on patient sign-up/login and booking
+pages, context is preserved through sign-up/login, and only that hospital's doctors
+and queue show; booking/track with another hospital's doctor is rejected. Patient
+without a link: demo mode auto-shows **City Care Clinic** (demo hospital), live mode
+auto-shows the hospital when exactly one is registered, shows a simple **Select
+hospital** list when many are registered, and "No hospital registered yet" when
+none. Hospital login sees/acts only on its own doctors, patients, queue and fees
+(add/edit/remove doctor, walk-in, Next/Complete/Absent, fee - cross-hospital ids are
+rejected). A new hospital starts with the default editable doctor list and an empty
+live queue. Confirmation email/WhatsApp includes bold-label **Hospital** and
+**Doctor** lines. Migration: `hospital_id` on doctors/patients, `slug`/`area` on
+hospital accounts; legacy demo rows go to City Care Clinic, legacy live rows go to
+the earliest registered hospital (or are claimed by the first hospital to sign up).
+QR codes are inline SVG generated server-side with **segno** (`requirements.txt`,
+installed by Render/pip); if segno is missing the page still shows the shareable
+link text. Set `PUBLIC_BASE_URL` only if the QR must use a fixed public domain
+instead of the request host.
 
 ## Run locally
 ```bash
+pip install -r requirements.txt   # segno, for QR codes
 python3 app.py            # http://127.0.0.1:5000  (demo)
 # live clinic: http://127.0.0.1:5000/?mode=live
 python3 -m pytest tests -q
