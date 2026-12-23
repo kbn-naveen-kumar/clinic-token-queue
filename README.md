@@ -6,6 +6,37 @@ x average consultation time (default 7 mins, learned from completed visits).
 Reception walk-ins/fees/absent-recall, doctor Next/Complete/Absent, WhatsApp manual
 buttons, sound/voice/vibration alert on patient page. Demo queue separate; live starts empty.
 
+**Doctor lock + QR fix + Hospital Home + Appointments + History (23 Dec 2026, local, not deployed):**
+Doctor page first asks **🩺 Who are you? — I am Dr …**. Selecting a doctor locks
+that hospital session to only that doctor: no other doctor chips/names/patients,
+and Next / Complete only / Absent-Skip / patient History are server-enforced for
+the locked doctor only (a crafted `doctor_id` for another doctor is refused).
+Changing doctor needs **🔓 Change doctor / unlock** with the hospital password;
+wrong password keeps the lock. URL `doctor_id` never switches doctor by itself,
+and no Next is possible before selecting. While locked, Reception / Appointments /
+History / hospital admin / poster show a locked notice (no all-doctor leak);
+unlock to return to admin. Reception/hospital admin in an unlocked session still
+see all doctors. Demo works the same with a clearly labelled DEMO sample queue,
+unlocked with the logged-in hospital password. Hospital nav is
+**🏥 Hospital Home / 🗓 Appointments / Reception / Doctor / 📅 History / Demo-Live**
+(3×2 grid on phone); Hospital Home stays on the hospital hub, never the patient
+page (patient Home is separate). **Appointments** (`/appointments`) lists today's
+booked appointments — token, patient, doctor, booked time + approx turn, status,
+mobile — with doctor/status filters, separate from the Reception queue; a patient
+booking from home appears there immediately. **History** (`/history`) has
+**Yesterday / Today / custom date** picker, total appointments that day plus
+Done / Waiting / Serving / Cancelled / Absent counts, and lists all that day's
+appointments (doctor, patient, token, status, mobile), own hospital only.
+**QR fix:** segno `svg_inline` has no `viewBox`, so CSS sizing cropped the QR
+(right/bottom finder patterns cut off — scanner could not read it). `qr_svg` now
+adds `viewBox` + `preserveAspectRatio`, error correction **H**, black on white,
+4-module quiet zone, large white padding (20px reception/hub at
+`min(320px,78vw)`, 24px poster at `min(420px,82vw)`, 130mm print), crispEdges.
+Patient link is always absolute `https://clinic-token-queue.onrender.com/h/<slug>`
+(onrender host forces https; never relative). Decode-verified with zxing-cpp from
+390px screenshots: reception and poster QR both decode to exactly that URL, and
+`/h/<slug>` opens the patient page with that hospital auto-shown.
+
 **Reports / Previous History + Cancel Token + Kannada/English (23 Dec 2026):**
 patient page has a **📄 Reports** section (linked from Profile **My Reports**
 and the Appointments/doctor-queue area; bottom navigation stays Home /

@@ -323,7 +323,8 @@ def db():
         close_time TEXT DEFAULT '', maps_url TEXT DEFAULT '', latitude REAL, longitude REAL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS sessions(
         token_hash TEXT PRIMARY KEY, role TEXT, account_id INTEGER,
-        created TEXT, expires TEXT)""")
+        created TEXT, expires TEXT, doctor_lock_mode TEXT,
+        doctor_lock_hospital_id INTEGER, doctor_lock_doctor_id INTEGER)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS reports(
         id INTEGER PRIMARY KEY, mode TEXT, hospital_id INTEGER, name TEXT,
         phone TEXT, title TEXT, report_date TEXT, stored_name TEXT,
@@ -357,6 +358,10 @@ def db():
         conn.execute("DROP TABLE doctors")
         conn.execute("ALTER TABLE doctors_new RENAME TO doctors")
     _add_column(conn, "doctors", "leave_date", "TEXT")  # On Leave Today (date)
+    # Doctor lock: one hospital session can be locked to one doctor only.
+    _add_column(conn, "sessions", "doctor_lock_mode", "TEXT")
+    _add_column(conn, "sessions", "doctor_lock_hospital_id", "INTEGER")
+    _add_column(conn, "sessions", "doctor_lock_doctor_id", "INTEGER")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_doctors_scoped "
                  "ON doctors(mode,hospital_id,name,specialty) WHERE hospital_id IS NOT NULL")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_hospital_slug "
@@ -592,25 +597,36 @@ def list_reports(conn, mode, hospital_id, phone):
         "SELECT * FROM reports WHERE mode=? AND hospital_id=? AND phone=? "
         "ORDER BY report_date DESC, id DESC", (mode, int(hospital_id), phone))]
 
-def list_previous_visits(conn, mode, hospital_id, phone, limit=20):
-    """Token history for same mobile, same hospital + mode only."""
+def list_previous_visits(conn, mode, hospital_id, phone, limit=20, doctor_id=None):
+    """Token history for same mobile, same hospital + mode only.
+
+    doctor_id (doctor page) additionally restricts visits to that doctor, so a
+    locked doctor never sees another doctor's visit history.
+    """
     phone = _clean_phone(phone)
     if not _valid_mobile(phone):
         return []
-    return [dict(r) for r in conn.execute(
-        "SELECT p.*, d.name AS doctor_name, d.specialty AS doctor_specialty "
-        "FROM patients p LEFT JOIN doctors d ON d.id=p.doctor_id "
-        "WHERE p.mode=? AND p.hospital_id=? AND p.phone=? "
-        "ORDER BY p.day DESC, p.id DESC LIMIT ?",
-        (mode, int(hospital_id), phone, int(limit)))]
+    q = ("SELECT p.*, d.name AS doctor_name, d.specialty AS doctor_specialty "
+         "FROM patients p LEFT JOIN doctors d ON d.id=p.doctor_id "
+         "WHERE p.mode=? AND p.hospital_id=? AND p.phone=?")
+    args = [mode, int(hospital_id), phone]
+    if doctor_id not in (None, ""):
+        q += " AND p.doctor_id=?"; args.append(int(doctor_id))
+    q += " ORDER BY p.day DESC, p.id DESC LIMIT ?"; args.append(int(limit))
+    return [dict(r) for r in conn.execute(q, args)]
 
-def patient_history(conn, mode, hospital_id, phone):
-    """Previous History grouped: reports / prescriptions / previous visits."""
+def patient_history(conn, mode, hospital_id, phone, doctor_id=None):
+    """Previous History grouped: reports / prescriptions / previous visits.
+
+    Reports are patient-level (hospital uploaded); previous visits can be
+    restricted to one doctor for the locked doctor page.
+    """
     all_reports = list_reports(conn, mode, hospital_id, phone)
     return {
         "reports": [r for r in all_reports if r["title"] != "Prescription"],
         "prescriptions": [r for r in all_reports if r["title"] == "Prescription"],
-        "visits": list_previous_visits(conn, mode, hospital_id, phone),
+        "visits": list_previous_visits(conn, mode, hospital_id, phone,
+                                      doctor_id=doctor_id),
     }
 
 def get_report(conn, report_id, mode, hospital_id, phone):
@@ -880,7 +896,7 @@ def _cookie_token(environ):
                 return v
     return ""
 
-def session_account(conn, environ, role):
+def _session_row(conn, environ, role):
     token = _cookie_token(environ)
     if not token:
         return None
@@ -895,9 +911,88 @@ def session_account(conn, environ, role):
             return None
     except Exception:
         return None
+    return dict(row)
+
+def session_account(conn, environ, role):
+    row = _session_row(conn, environ, role)
+    if not row:
+        return None
     table = "patient_accounts" if role == "patient" else "hospital_accounts"
     acct = conn.execute(f"SELECT * FROM {table} WHERE id=?", (row["account_id"],)).fetchone()
     return dict(acct) if acct else None
+
+def doctor_context_hospital(conn, mode, hospital_acct):
+    """Hospital whose doctors/queue the doctor page uses.
+
+    Live = logged-in hospital. Demo = demo hospital sample queue (still needs
+    hospital login; unlock uses the logged-in hospital password).
+    """
+    return demo_hospital(conn) if mode == "demo" else hospital_acct
+
+def doctor_lock_info(conn, environ, hospital_acct):
+    """Current doctor lock for this hospital session, or None.
+
+    Returns {mode, hospital_id, doctor_id, doctor}. A stale lock (doctor
+    removed by reception) is cleared so the doctor can select again.
+    """
+    if not hospital_acct:
+        return None
+    row = _session_row(conn, environ, "hospital")
+    if not row or row.get("account_id") != hospital_acct["id"]:
+        return None
+    mode = row.get("doctor_lock_mode")
+    hospital_id = row.get("doctor_lock_hospital_id")
+    doctor_id = row.get("doctor_lock_doctor_id")
+    if mode not in ("demo", "live") or hospital_id in (None, "") or doctor_id in (None, ""):
+        return None
+    try:
+        doctor = get_doctor(conn, mode, doctor_id, hospital_id)
+    except (ValueError, TypeError):
+        conn.execute("UPDATE sessions SET doctor_lock_mode=NULL, "
+                     "doctor_lock_hospital_id=NULL, doctor_lock_doctor_id=NULL "
+                     "WHERE token_hash=?", (row["token_hash"],))
+        conn.commit()
+        return None
+    return {"mode": mode, "hospital_id": int(hospital_id),
+            "doctor_id": int(doctor_id), "doctor": doctor}
+
+def set_doctor_lock(conn, environ, hospital_acct, mode, context_hospital, doctor_id):
+    """First select 'I am Dr X': lock this session to that doctor only."""
+    if not hospital_acct or not context_hospital:
+        raise ValueError("Hospital login needed")
+    existing = doctor_lock_info(conn, environ, hospital_acct)
+    doctor = get_doctor(conn, mode, doctor_id, context_hospital["id"])
+    if existing:
+        if (existing["mode"] == mode
+                and existing["hospital_id"] == int(context_hospital["id"])
+                and existing["doctor_id"] == doctor["id"]):
+            return existing
+        raise ValueError(
+            f"This screen is locked to {existing['doctor']['name']}. "
+            "Enter hospital password to unlock before changing doctor.")
+    row = _session_row(conn, environ, "hospital")
+    if not row:
+        raise ValueError("Hospital login needed")
+    conn.execute("UPDATE sessions SET doctor_lock_mode=?, "
+                 "doctor_lock_hospital_id=?, doctor_lock_doctor_id=? "
+                 "WHERE token_hash=?",
+                 (mode, int(context_hospital["id"]), doctor["id"], row["token_hash"]))
+    conn.commit()
+    return {"mode": mode, "hospital_id": int(context_hospital["id"]),
+            "doctor_id": doctor["id"], "doctor": doctor}
+
+def clear_doctor_lock(conn, environ, hospital_acct, password):
+    """Changing doctor / returning to admin needs the hospital password."""
+    if not hospital_acct:
+        raise ValueError("Hospital login needed")
+    if not verify_password(password or "", hospital_acct["password_hash"]):
+        raise ValueError("Wrong hospital password. Doctor lock is still on.")
+    row = _session_row(conn, environ, "hospital")
+    if row:
+        conn.execute("UPDATE sessions SET doctor_lock_mode=NULL, "
+                     "doctor_lock_hospital_id=NULL, doctor_lock_doctor_id=NULL "
+                     "WHERE token_hash=?", (row["token_hash"],))
+        conn.commit()
 
 def delete_session(conn, environ):
     token = _cookie_token(environ)
@@ -1313,6 +1408,8 @@ button:active,.btn:active{transform:scale(.985)}
 .big{font-size:27px;font-weight:800;letter-spacing:-.4px;margin:2px 0}
 .alert{background:#fef3c7;border-color:#f59e0b}
 nav{display:flex;gap:6px;margin:8px 0}nav a{flex:1;min-height:40px;padding:8px 6px;font-size:13px}
+nav.hospnav{display:grid;grid-template-columns:repeat(3,1fr)}nav.hospnav a{min-width:0;font-size:12px;line-height:1.25;overflow-wrap:anywhere;text-align:center;display:flex;align-items:center;justify-content:center}
+.histcounts{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:10px 0}.histcounts .hc{background:#151a0d;border:1px solid #2b331c;border-radius:14px;padding:9px 4px;text-align:center}.histcounts .hc b{display:block;font-size:20px;color:#b8f135}.histcounts .hc span{font-size:11px;color:#c9d4ae}
 .row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #e2f3ef}
 .small{font-size:12.5px;color:#3f6f6a;line-height:1.4}.ok{color:#15803d;font-weight:700}.err{color:#b91c1c;font-weight:700}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.chips a,.chips button{padding:8px 11px;font-size:13px;min-height:40px}
@@ -1339,7 +1436,7 @@ background:#ccfbf1;color:#0f766e;font-size:12px;font-weight:800}
 .modetoggle{display:inline-flex;gap:3px;margin:8px 0 2px;background:#d9f4ee;padding:3px;border-radius:999px}
 .modetoggle a{min-height:34px;padding:7px 16px;font-size:13px;border-radius:999px;box-shadow:none}
 .togglewrap{text-align:center}
-.qr{text-align:center}.qr svg{width:150px;height:150px;max-width:60vw}
+.qr{text-align:center}.qr svg{width:320px;height:320px;max-width:82vw}
 .hospitallink{word-break:break-all;font-weight:700;font-size:13.5px}.hospname{font-size:16px;font-weight:800}
 .sharebtns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .sharebtns a,.sharebtns button{flex:1 1 30%;padding:9px 6px;font-size:13px}
@@ -1580,7 +1677,7 @@ box-shadow:0 14px 28px rgba(0,0,0,.6),inset 0 2px 4px rgba(255,255,255,.15);anim
 .qpill.waitpill{color:var(--lime);background:#223304}
 .docline .dinfo span{color:var(--mut)}
 .optdetails summary,.nowcompact summary{color:var(--lime)}
-.qr svg{background:#fff;border-radius:12px;padding:4px}
+.qr{display:flex;justify-content:center;margin:12px 0}.qr .qrbox{background:#fff;padding:20px;border-radius:18px;line-height:0;box-shadow:0 10px 28px rgba(0,0,0,.5)}.qr svg{display:block;background:#fff;width:min(320px,78vw);height:auto;shape-rendering:crispEdges}
 /* See all doctors: expands the horizontal row into a full grid */
 .seeall{background:none!important;border:0;box-shadow:none!important;color:var(--lime);
 font-size:13px;font-weight:800;padding:8px 2px;min-height:44px;cursor:pointer;white-space:nowrap}
@@ -1658,6 +1755,30 @@ box-shadow:none!important;border-radius:999px;min-height:44px;padding:9px 18px}
 .langtoggle button{min-height:40px;padding:7px 16px;border-radius:999px;background:#1c1c1c;
 color:#cfcfcf;border:1px solid #333;box-shadow:none;font-size:13px}
 .langtoggle button.active{background:var(--lime);color:#0a0f00;border-color:var(--lime)}
+/* Doctor lock: select I am Dr X first, then only that doctor */
+.doctorlockgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}
+.doctorlockgrid form{margin:0}
+.iamdoctor{width:100%;height:100%;min-height:132px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+background:linear-gradient(160deg,#1d1d1d,#101010)!important;color:#fff!important;border:1.5px solid #3a4a12!important;
+border-radius:17px;padding:12px 8px;box-shadow:0 14px 28px rgba(0,0,0,.55)!important;text-align:center}
+.iamdoctor:active{border-color:var(--lime)!important;transform:scale(.98)}
+.iamdoctor b{font-size:15px;line-height:1.2;color:#fff}
+.iamdoctor span{font-size:11.5px;color:var(--mut);line-height:1.3}
+.iamdoctor .iam{color:var(--lime);font-size:12px;font-weight:900;letter-spacing:.4px;text-transform:uppercase}
+.lockbanner{border:1.5px solid var(--lime);background:linear-gradient(145deg,#1d2608,#101408);border-radius:16px;padding:12px;margin:8px 0}
+.lockbanner b{color:var(--lime);font-size:16px}
+.unlockbox{margin-top:10px}.unlockbox summary{color:var(--lime);font-weight:900}
+.unlockbox button{width:100%}
+/* Hospital Appointments: booked list separate from Reception queue */
+.apptrow{display:flex;gap:10px;align-items:flex-start;padding:11px 0;border-bottom:1px solid #262626}
+.apptrow:last-child{border-bottom:0}
+.appttoken{flex:0 0 54px;text-align:center;background:#223304;border:1px solid #4a6210;border-radius:14px;padding:8px 2px;color:var(--lime)}
+.appttoken b{display:block;font-size:20px;line-height:1.05}.appttoken span{font-size:10px;font-weight:900;letter-spacing:.5px}
+.apptinfo{flex:1;min-width:0}.apptinfo b{color:#fff}.apptinfo .small{line-height:1.5;overflow-wrap:anywhere}
+.statuspill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:900;background:#223304;color:var(--lime);border:1px solid #4a6210}
+.statuspill.serving{background:var(--lime);color:#0a0f00}.statuspill.done{background:#1c1c1c;color:#a8a8a8;border-color:#333}
+.statuspill.absent,.statuspill.cancelled{background:#2a0a0a;color:#fda4af;border-color:#7f1d2d}
+@media(max-width:360px){.doctorlockgrid{grid-template-columns:1fr}.iamdoctor{min-height:104px}}
 """
 
 JS_TILT = """<script>
@@ -2009,7 +2130,7 @@ def hospital_location_fields(values=None):
     <input type="hidden" id="hospital_latitude" name="latitude" value="{val('latitude')}">
     <input type="hidden" id="hospital_longitude" name="longitude" value="{val('longitude')}">{JS_LOCATION}"""
 
-def page(title, body, mode, role="landing", path="/", hospital_slug=None):
+def page(title, body, mode, role="landing", path="/", hospital_slug=None, doctor_locked=False):
     """Role-aware nav: patient never sees Reception/Doctor tabs and vice versa."""
     other = "live" if mode == "demo" else "demo"
     other_label = "Live clinic" if mode == "demo" else "Demo"
@@ -2019,10 +2140,17 @@ def page(title, body, mode, role="landing", path="/", hospital_slug=None):
         nav = (f'<nav><a class="btn btn2" href="/?mode={mode}" data-i18n="home">Home</a>'
                f'<a class="btn" href="/patient?mode={mode}{slug_q}" data-i18n="patientNav">Patient</a>'
                f'<a class="btn btn2" href="/patient?mode={other}" data-i18n="{other_key}">{other_label}</a></nav>')
+    elif role == "hospital" and doctor_locked:
+        # Locked doctor screen is its hospital home: no patient Home, no
+        # Reception/admin or Demo/Live switch links until password unlock.
+        nav = (f'<nav><a class="btn" href="/doctor?mode={mode}">🏥 Hospital Home · 🔒 Doctor</a></nav>')
     elif role == "hospital":
-        nav = (f'<nav><a class="btn btn2" href="/?mode={mode}">Home</a>'
+        # Hospital Home = hospital hub, never the patient/landing page.
+        nav = (f'<nav class="hospnav"><a class="btn{" btn2" if path != "/hospital" else ""}" href="/hospital?mode={mode}">🏥 Hospital Home</a>'
+               f'<a class="btn{" btn2" if path != "/appointments" else ""}" href="/appointments?mode={mode}">🗓 Appointments</a>'
                f'<a class="btn{" btn2" if path != "/reception" else ""}" href="/reception?mode={mode}">Reception</a>'
                f'<a class="btn{" btn2" if path != "/doctor" else ""}" href="/doctor?mode={mode}">Doctor</a>'
+               f'<a class="btn{" btn2" if path != "/history" else ""}" href="/history?mode={mode}">📅 History</a>'
                f'<a class="btn btn2" href="{path}?mode={other}">{other_label}</a></nav>')
     else:  # landing / auth: small Demo / Live clinic toggle, stays on same page
         nav = (f'<div class="togglewrap"><div class="modetoggle">'
@@ -2040,22 +2168,57 @@ def page(title, body, mode, role="landing", path="/", hospital_slug=None):
 {nav}
 {body}</div></body></html>"""
 
+PUBLIC_BASE_URL_DEFAULT = "https://clinic-token-queue.onrender.com"
+
 def base_url(environ):
     host = environ.get("HTTP_HOST") or environ.get("SERVER_NAME") or ""
-    proto = environ.get("HTTP_X_FORWARDED_PROTO") or ("https" if environ.get("HTTPS") == "on" else "http")
-    return f"{proto}://{host}" if host else os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
+    if host:
+        proto = environ.get("HTTP_X_FORWARDED_PROTO") or (
+            "https" if environ.get("HTTPS") == "on" else "http")
+        if host.split(":")[0].endswith(".onrender.com"):
+            proto = "https"  # QR/patient link must be the public https URL
+        return f"{proto}://{host}"
+    return (os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
+            or PUBLIC_BASE_URL_DEFAULT)
 
 def hospital_patient_link(hospital, base=""):
+    """Absolute patient URL for QR/share: https://.../h/<slug> (never relative)."""
     slug = (hospital or {}).get("slug") or ""
-    return f"{(base or '').rstrip('/')}/h/{slug}" if slug else ""
+    if not slug:
+        return ""
+    root = ((base or "").rstrip("/")
+            or os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
+            or PUBLIC_BASE_URL_DEFAULT)
+    return f"{root}/h/{slug}"
 
 def qr_svg(url):
-    """QR as inline SVG via segno (requirements.txt); link text is the fallback."""
+    """Scannable QR: error correction H, black on white, 4-module quiet zone.
+
+    segno border=4 is the standard quiet zone; CSS adds a large white pad
+    around it and displays it big (320px reception/hub, bigger on poster),
+    with crispEdges so modules are not blurred by scaling.
+    """
+    if not url:
+        return ""
     try:
-        import segno
-        return segno.make(url, error="m").svg_inline(scale=5, border=2)
+        svg = _qr_code(url).svg_inline(
+            scale=10, border=4, dark="#000000", light="#ffffff")
+        # segno svg_inline has no viewBox: CSS width would crop the QR
+        # (right/bottom finder patterns cut off = scanner cannot read it).
+        # Add viewBox so the whole QR scales into the CSS box.
+        m = re.search(r'<svg width="(\d+)" height="(\d+)"', svg)
+        if m and "viewBox" not in svg:
+            svg = svg.replace(
+                "<svg ", f'<svg viewBox="0 0 {m.group(1)} {m.group(2)}" '
+                         'preserveAspectRatio="xMidYMid meet" ', 1)
+        return svg
     except Exception:
         return ""
+
+def _qr_code(url):
+    """QR object: highest error correction H, never a micro QR."""
+    import segno
+    return segno.make(url, error="h", micro=False)
 
 JS_SHARE = """<script>
 function copyPatientLink(btn){
@@ -2088,9 +2251,12 @@ def hospital_link_card(hospital, base="", mode="live"):
         return ""
     link = hospital_patient_link(hospital, base)
     qr = qr_svg(link)
-    qr_html = f"<div class='qr'>{qr}</div>" if qr else "<p class='small'>QR not available, share the link below.</p>"
-    share_url = html.escape(whatsapp_share_link(hospital, link), quote=True)
     link_attr = html.escape(link, quote=True)
+    qr_html = (f"<div class='qr'><div class='qrbox' role='img' "
+               f"aria-label='QR code for patient link {link_attr}'>{qr}</div></div>"
+               f"<p class='small' style='text-align:center'>📷 Scan QR to book token from home</p>"
+               if qr else "<p class='small'>QR not available, share the link below.</p>")
+    share_url = html.escape(whatsapp_share_link(hospital, link), quote=True)
     return (f"<div class='card'><h3>Your patient link + QR</h3>"
             f"<p class='small'>Share this link on WhatsApp/Google so patients book from home. "
             f"QR print for reception walk-ins. Patient opens it, "
@@ -2109,7 +2275,9 @@ def poster_page(hospital, base="", mode="live"):
     """Clean one-page printable poster: patients scan/book from home."""
     link = hospital_patient_link(hospital, base)
     qr = qr_svg(link)
-    qr_html = f"<div class='poster-qr'>{qr}</div>" if qr else ""
+    qr_html = (f"<div class='poster-qr'><div class='qrbox' role='img' "
+               f"aria-label='QR code for patient link {html.escape(link, quote=True)}'>{qr}</div></div>"
+               if qr else "")
     area = (f"<div class='poster-area'>{html.escape(hospital['area'])}</div>"
             if hospital.get("area") else "")
     timing = hospital_timing(hospital)
@@ -2131,7 +2299,7 @@ border-radius:20px;padding:26px 22px;text-align:center}}
 .poster-area{{font-size:16px;color:#115e59;margin-top:4px}}
 .poster h1{{font-size:38px;line-height:1.1;margin:18px 0 8px;color:#0f766e}}
 .poster-text{{font-size:19px;line-height:1.4;margin:0 auto 16px;max-width:480px}}
-.poster-qr svg{{width:320px;height:320px;max-width:78vw}}
+.poster-qr{{display:flex;justify-content:center;margin:10px 0}}.poster-qr .qrbox{{background:#fff;padding:24px;border:2px solid #111;border-radius:18px;line-height:0}}.poster-qr svg{{display:block;background:#fff;width:min(420px,82vw);height:auto;shape-rendering:crispEdges}}@media print{{.poster-qr svg{{width:130mm;height:130mm}}}}
 .poster-link{{font-size:16px;font-weight:700;word-break:break-all;margin:14px 0 6px}}
 .poster-details{{font-size:16px;color:#115e59;margin-top:8px}}
 .poster-actions{{text-align:center;margin:14px}}
@@ -2297,6 +2465,10 @@ def auth_body(role, kind, mode, msg="", values=None, hospital=None):
 def hospital_body(mode, hospital=None, base="", msg="", reports_msg=""):
     banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
     return banner + hospital_profile_card(mode, hospital, msg) + hospital_link_card(hospital, base, mode) + hospital_reports_card(mode, hospital, reports_msg) + f"""<div class="rolegrid">
+<a class="rolecard" href="/history?mode={mode}"><span class="icon">📅</span>
+<span class="txt"><b>History</b><span class="desc">Yesterday / today / any date · total, done, waiting, cancelled, absent</span></span><span class="arrow">›</span></a>
+<a class="rolecard" href="/appointments?mode={mode}"><span class="icon">🗓</span>
+<span class="txt"><b>Appointments</b><span class="desc">Booked token · patient · doctor · time · status · mobile</span></span><span class="arrow">›</span></a>
 <a class="rolecard receptioncard" href="/reception?mode={mode}"><span class="icon">🛎️</span>
 <span class="txt"><b>Reception</b><span class="desc">Walk-ins · patient list · fees · doctors</span></span><span class="arrow">›</span></a>
 <a class="rolecard doctorcard" href="/doctor?mode={mode}"><span class="icon">🩺</span>
@@ -2699,9 +2871,10 @@ def sample_report_body(report):
     <div class='sampleactions'><a class='btn' target='_blank' rel='noopener' href='{file_href}' data-i18n='view'>View</a>
     <a class='btn btn2' href='{file_href}&download=1' data-i18n='download'>Download</a></div></div>{JS_LANG}"""
 
-def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
+def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False, doctor_id=None):
     """Previous History: Reports / Prescriptions / Previous Visits groups."""
-    hist = patient_history(conn, mode, hospital["id"], phone) if _valid_mobile(phone) else {
+    hist = patient_history(conn, mode, hospital["id"], phone,
+                           doctor_id=doctor_id) if _valid_mobile(phone) else {
         "reports": [], "prescriptions": [], "visits": []}
     out = ""
     # Reports group
@@ -2745,13 +2918,17 @@ def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
         out += "<p class='small' data-i18n='noVisits'>No previous visits yet.</p>"
     return out
 
-def staff_history_details(conn, mode, hospital, phone):
-    """History button on reception/doctor patient row (same hospital only)."""
+def staff_history_details(conn, mode, hospital, phone, doctor_id=None):
+    """History button on reception/doctor patient row (same hospital only).
+
+    Doctor page passes the locked doctor_id so previous visits are only that
+    doctor's; reception passes none and sees all doctors' history.
+    """
     if not hospital:
         return ""
     slug = hospital.get("slug") or ""
     return (f"<details class='staffhistory'><summary>History</summary>"
-            f"<div class='histbox'>{history_groups_html(conn, mode, hospital, slug, phone)}</div></details>")
+            f"<div class='histbox'>{history_groups_html(conn, mode, hospital, slug, phone, doctor_id=doctor_id)}</div></details>")
 
 def reports_section(conn, mode, hospital, slug, reports_phone="", reports_msg="",
                     booked_phone="", booked_name=""):
@@ -2990,7 +3167,26 @@ def application(environ, start_response):
     extra_headers = []
     patient_acct = session_account(conn, environ, "patient")
     hospital_acct = session_account(conn, environ, "hospital")
+    doctor_lock = doctor_lock_info(conn, environ, hospital_acct)
     base = base_url(environ)
+    def locked_page(request_mode, msg=""):
+        return page("Doctor",
+                    doctor_locked_notice_body(request_mode, hospital_acct,
+                                              doctor_lock, msg),
+                    request_mode, "hospital", "/doctor", doctor_locked=True)
+    def doctor_page(request_mode, msg=""):
+        context = doctor_context_hospital(conn, request_mode, hospital_acct)
+        locked_doctor = None
+        if (doctor_lock and context
+                and doctor_lock["mode"] == request_mode
+                and doctor_lock["hospital_id"] == int(context["id"])):
+            locked_doctor = doctor_lock["doctor"]
+        return page("Doctor",
+                    doctor_body(conn, request_mode, hospital=hospital_acct,
+                                msg=msg, locked_doctor=locked_doctor,
+                                lock=doctor_lock, context_hospital=context),
+                    request_mode, "hospital", "/doctor",
+                    doctor_locked=bool(doctor_lock))
     def redirect(loc, headers=None):
         start_response("303 See Other", [("Location", loc)] + (headers or []))
         return [b""]
@@ -3009,53 +3205,57 @@ def application(environ, start_response):
                     hospital_slug=hosp.get("slug") if hosp else None)
     try:
         if environ["REQUEST_METHOD"] == "POST" and path == "/reports/upload":
+            if doctor_lock:
+                out = locked_page(mode, "Doctor lock is on. Unlock with hospital "
+                                        "password to use hospital admin / Reception.")
             # Hospital only: patient side never uploads reports.
-            length = int(environ.get("CONTENT_LENGTH") or 0)
-            if length > MAX_REPORT_BYTES + 262144:
-                if not hospital_acct:
-                    return redirect(f"/hospital/login?mode={mode}")
-                out = page("Reception", reception_body(
-                    conn, mode, hospital=hospital_acct, base=base,
-                    reports_msg="Report file must be 5 MB or smaller"),
-                    mode, "hospital", "/reception")
-            else:
-                raw = environ["wsgi.input"].read(length)
-                try:
-                    form, files = parse_multipart(environ.get("CONTENT_TYPE", ""), raw)
-                except ValueError as e:
-                    form, files = {}, {}
-                    upload_error = str(e)
-                else:
-                    upload_error = ""
-                mode = form.get("mode", mode)
-                if mode not in ("demo", "live"):
-                    mode = "demo"
-                if not hospital_acct:
-                    return redirect(f"/hospital/login?mode={mode}")
-                if mode == "demo":
-                    seed_demo(conn)
-                # Always the logged-in hospital; slug in form cannot switch it.
-                hosp = hospital_acct
-                phone = form.get("phone", "")
-                if upload_error:
+            elif True:
+                length = int(environ.get("CONTENT_LENGTH") or 0)
+                if length > MAX_REPORT_BYTES + 262144:
+                    if not hospital_acct:
+                        return redirect(f"/hospital/login?mode={mode}")
                     out = page("Reception", reception_body(
-                        conn, mode, hospital=hosp, base=base,
-                        reports_msg=upload_error), mode, "hospital", "/reception")
+                        conn, mode, hospital=hospital_acct, base=base,
+                        reports_msg="Report file must be 5 MB or smaller"),
+                        mode, "hospital", "/reception")
                 else:
-                    filename, _ctype, data = files.get("report_file", ("", "", b""))
+                    raw = environ["wsgi.input"].read(length)
                     try:
-                        saved = save_report(conn, mode, hosp["id"], form.get("name"),
-                                            phone, form.get("report_type") or form.get("title"),
-                                            form.get("report_date"), filename, data)
-                        out = page("Reception", reception_body(
-                            conn, mode, hospital=hosp, base=base,
-                            reports_msg=(f"Report saved: {saved['title']} for "
-                                         f"{saved['name']} ({saved['phone']})")),
-                            mode, "hospital", "/reception")
+                        form, files = parse_multipart(environ.get("CONTENT_TYPE", ""), raw)
                     except ValueError as e:
+                        form, files = {}, {}
+                        upload_error = str(e)
+                    else:
+                        upload_error = ""
+                    mode = form.get("mode", mode)
+                    if mode not in ("demo", "live"):
+                        mode = "demo"
+                    if not hospital_acct:
+                        return redirect(f"/hospital/login?mode={mode}")
+                    if mode == "demo":
+                        seed_demo(conn)
+                    # Always the logged-in hospital; slug in form cannot switch it.
+                    hosp = hospital_acct
+                    phone = form.get("phone", "")
+                    if upload_error:
                         out = page("Reception", reception_body(
                             conn, mode, hospital=hosp, base=base,
-                            reports_msg=str(e)), mode, "hospital", "/reception")
+                            reports_msg=upload_error), mode, "hospital", "/reception")
+                    else:
+                        filename, _ctype, data = files.get("report_file", ("", "", b""))
+                        try:
+                            saved = save_report(conn, mode, hosp["id"], form.get("name"),
+                                                phone, form.get("report_type") or form.get("title"),
+                                                form.get("report_date"), filename, data)
+                            out = page("Reception", reception_body(
+                                conn, mode, hospital=hosp, base=base,
+                                reports_msg=(f"Report saved: {saved['title']} for "
+                                             f"{saved['name']} ({saved['phone']})")),
+                                mode, "hospital", "/reception")
+                        except ValueError as e:
+                            out = page("Reception", reception_body(
+                                conn, mode, hospital=hosp, base=base,
+                                reports_msg=str(e)), mode, "hospital", "/reception")
         elif environ["REQUEST_METHOD"] == "POST":
             length = int(environ.get("CONTENT_LENGTH") or 0)
             form = {k: v[0] for k, v in parse_qs(environ["wsgi.input"].read(length).decode()).items()}
@@ -3110,8 +3310,33 @@ def application(environ, start_response):
                 delete_session(conn, environ)
                 return redirect(f"/?mode={mode}",
                                 [("Set-Cookie", clear_cookie_header(environ))])
-            elif path in ("/walkin", "/add_doctor", "/edit_doctor", "/delete_doctor", "/doctor_availability", "/action", "/edit_hospital") and not hospital_acct:
+            elif path in ("/walkin", "/add_doctor", "/edit_doctor", "/delete_doctor",
+                          "/doctor_availability", "/action", "/edit_hospital",
+                          "/doctor_lock", "/doctor_unlock") and not hospital_acct:
                 return redirect(f"/hospital/login?mode={mode}")
+            elif path == "/doctor_lock":
+                context = doctor_context_hospital(conn, mode, hospital_acct)
+                try:
+                    set_doctor_lock(conn, environ, hospital_acct, mode, context,
+                                    doctor_id)
+                    return redirect(f"/doctor?mode={mode}")
+                except ValueError as e:
+                    out = doctor_page(mode, str(e))
+            elif path == "/doctor_unlock":
+                try:
+                    clear_doctor_lock(conn, environ, hospital_acct,
+                                      form.get("password", ""))
+                    return redirect(f"/doctor?mode={mode}")
+                except ValueError as e:
+                    out = doctor_page(mode, str(e))
+            elif doctor_lock and path in ("/walkin", "/add_doctor", "/edit_doctor",
+                                          "/delete_doctor", "/doctor_availability",
+                                          "/edit_hospital", "/reports/delete"):
+                # Locked doctor cannot use Reception/admin for any doctor.
+                # Unlock with hospital password first; then admin sees all.
+                out = locked_page(mode, "Doctor lock is on. Unlock with hospital "
+                                        "password to use Reception / hospital admin "
+                                        "for all doctors.")
             elif path == "/edit_hospital":
                 try:
                     updated = update_hospital_profile(
@@ -3234,18 +3459,48 @@ def application(environ, start_response):
                     out = page("Reception", reception_body(conn, mode, str(e), doctor_id=None,
                                hospital=hospital_acct, base=base), mode, "hospital", "/reception")
             elif path == "/action":
-                try:
-                    do_action(conn, mode, form.get("action"), form.get("token"), doctor_id,
-                              hospital_id=hospital_acct["id"])
-                except ValueError as e:
-                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=None,
-                               hospital=hospital_acct, base=base), mode, "hospital", "/reception")
+                action = form.get("action")
+                back = form.get("back", "/")
+                doctor_actions = ("next", "complete_next", "absent_next")
+                if doctor_lock:
+                    # Server-enforced: locked session can act only on locked
+                    # doctor, whatever back/doctor_id the form sends.
+                    if (action == "reset_demo" or mode != doctor_lock["mode"]
+                            or (doctor_id not in (None, "")
+                                and str(doctor_id) != str(doctor_lock["doctor_id"]))):
+                        out = locked_page(
+                            mode,
+                            f"Locked to {doctor_lock['doctor']['name']}. "
+                            "Next / Complete / Absent only for "
+                            f"{doctor_lock['doctor']['name']}, not another doctor. "
+                            "Enter hospital password to unlock and change doctor.")
+                    else:
+                        try:
+                            do_action(conn, mode, action, form.get("token"),
+                                      doctor_lock["doctor_id"],
+                                      hospital_id=doctor_lock["hospital_id"])
+                        except ValueError as e:
+                            out = doctor_page(mode, str(e))
+                        else:
+                            return redirect(f"/doctor?mode={mode}")
+                elif back == "/doctor" or action in doctor_actions:
+                    # No lock yet: doctor Next/Complete/Absent is not allowed
+                    # for any doctor until 'I am Dr ...' is selected.
+                    out = doctor_page(mode, "First select I am Dr … to lock this "
+                                            "screen to your queue. Then Next / "
+                                            "Complete / Absent will work only for you.")
                 else:
-                    dest = form.get("back", "/")
-                    if dest not in ("/reception", "/doctor", "/hospital", "/"):
-                        dest = "/reception"
-                    loc = f"{dest}?mode={mode}" + (f"&doctor_id={doctor_id}" if doctor_id else "")
-                    return redirect(loc)
+                    # Reception / hospital admin (unlocked): all doctors.
+                    try:
+                        do_action(conn, mode, action, form.get("token"), doctor_id,
+                                  hospital_id=hospital_acct["id"])
+                    except ValueError as e:
+                        out = page("Reception", reception_body(conn, mode, str(e), doctor_id=None,
+                                   hospital=hospital_acct, base=base), mode, "hospital", "/reception")
+                    else:
+                        dest = back if back in ("/reception", "/hospital", "/") else "/reception"
+                        loc = f"{dest}?mode={mode}" + (f"&doctor_id={doctor_id}" if doctor_id else "")
+                        return redirect(loc)
             else:
                 status = "404 Not Found"; out = "Not found"
         elif path == "/":
@@ -3331,12 +3586,17 @@ def application(environ, start_response):
         elif path == "/hospital":
             if not hospital_acct:
                 return redirect(f"/hospital/login?mode={mode}")
-            out = page("Hospital", hospital_body(mode, hospital_acct, base), mode, "hospital", "/hospital")
+            out = (locked_page(mode, "Doctor lock is on. Unlock with hospital "
+                                     "password to use hospital admin / Reception.")
+                   if doctor_lock else
+                   page("Hospital", hospital_body(mode, hospital_acct, base), mode, "hospital", "/hospital"))
         elif path == "/poster":
             # Poster is for the logged-in hospital only (its own link/QR).
             if not hospital_acct:
                 return redirect(f"/hospital/login?mode={mode}")
-            out = poster_page(hospital_acct, base, mode)
+            out = (locked_page(mode, "Doctor lock is on. Unlock with hospital "
+                                     "password to use hospital admin / Reception.")
+                   if doctor_lock else poster_page(hospital_acct, base, mode))
         elif path == "/track":
             ctx = resolve_hospital_context(conn, mode, hospital_slug)
             mode = ctx["mode"]; hosp = ctx.get("hospital")
@@ -3356,25 +3616,72 @@ def application(environ, start_response):
                                            doc_id=doctor["id"])
                     else:
                         out = patient_page(mode, ctx, "", (p, calc_for(p, state)))
+        elif path == "/appointments":
+            if not hospital_acct:
+                return redirect(f"/hospital/login?mode={mode}")
+            if doctor_lock:
+                out = locked_page(mode, "Doctor lock is on. Unlock with hospital "
+                                        "password to see Appointments for all doctors.")
+            elif not staff_allowed(environ, mode):
+                out = page("Appointments", "<div class='card'>Staff PIN needed.</div>",
+                           mode, "hospital", "/appointments")
+            else:
+                context = doctor_context_hospital(conn, mode, hospital_acct)
+                out = page("Appointments",
+                           appointments_body(conn, mode, hospital=hospital_acct,
+                                             context_hospital=context,
+                                             doctor_id=doctor_id,
+                                             status=qs.get("status", ["all"])[0]),
+                           mode, "hospital", "/appointments")
+        elif path == "/history":
+            if not hospital_acct:
+                return redirect(f"/hospital/login?mode={mode}")
+            if doctor_lock:
+                out = locked_page(mode, "Doctor lock is on. Unlock with hospital "
+                                        "password to see History for all doctors.")
+            elif not staff_allowed(environ, mode):
+                out = page("History", "<div class='card'>Staff PIN needed.</div>",
+                           mode, "hospital", "/history")
+            else:
+                context = doctor_context_hospital(conn, mode, hospital_acct)
+                out = page("History",
+                           history_body(conn, mode, hospital=hospital_acct,
+                                        context_hospital=context,
+                                        date_value=qs.get("date", ["today"])[0]),
+                           mode, "hospital", "/history")
         elif path == "/reception":
             if not hospital_acct:
                 return redirect(f"/hospital/login?mode={mode}")
-            filt = None if doctor_id in (None, "", "all") else doctor_id
-            # A doctor filter from another hospital must not leak that queue.
-            if filt:
-                try:
-                    get_doctor(conn, mode, filt, hospital_acct["id"])
-                except ValueError:
-                    filt = None
-            out = page("Reception", reception_body(conn, mode, doctor_id=filt, hospital=hospital_acct, base=base) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed. Open with ?mode=live&pin=YOUR_PIN</div>", mode, "hospital", "/reception")
+            if doctor_lock:
+                # Reception/admin all-doctors view needs an unlocked session.
+                out = locked_page(mode, "Doctor lock is on. Unlock with hospital "
+                                        "password to use Reception for all doctors.")
+            else:
+                filt = None if doctor_id in (None, "", "all") else doctor_id
+                # A doctor filter from another hospital must not leak that queue.
+                if filt:
+                    try:
+                        get_doctor(conn, mode, filt, hospital_acct["id"])
+                    except ValueError:
+                        filt = None
+                out = page("Reception", reception_body(conn, mode, doctor_id=filt, hospital=hospital_acct, base=base) if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed. Open with ?mode=live&pin=YOUR_PIN</div>", mode, "hospital", "/reception")
         elif path == "/doctor":
             if not hospital_acct:
                 return redirect(f"/hospital/login?mode={mode}")
-            try:
-                body = doctor_body(conn, mode, doctor_id, hospital_acct)
-            except ValueError as e:
-                body = doctor_body(conn, mode, None, hospital_acct, msg=str(e))
-            out = page("Doctor", body if staff_allowed(environ, mode) else "<div class='card'>Staff PIN needed.</div>", mode, "hospital", "/doctor")
+            if not staff_allowed(environ, mode):
+                out = page("Doctor", "<div class='card'>Staff PIN needed.</div>",
+                           mode, "hospital", "/doctor",
+                           doctor_locked=bool(doctor_lock))
+            else:
+                # doctor_id in URL never switches doctor: locked doctor wins,
+                # unlocked screen must first select 'I am Dr ...'.
+                msg = ""
+                if (doctor_lock and doctor_id not in (None, "")
+                        and str(doctor_id) != str(doctor_lock["doctor_id"])):
+                    msg = (f"Locked to {doctor_lock['doctor']['name']}. "
+                           "Other doctor queue is not shown. Enter hospital "
+                           "password to unlock and change doctor.")
+                out = doctor_page(mode, msg)
         elif path == "/api/state":
             ctx = resolve_hospital_context(conn, mode, hospital_slug)
             mode = ctx["mode"]; hosp = ctx.get("hospital")
@@ -3417,6 +3724,146 @@ def application(environ, start_response):
     start_response(status, [("Content-Type", ctype),
                             ("Content-Length", str(len(body_bytes)))] + extra_headers)
     return [body_bytes]
+
+def _fmt_created(value):
+    try:
+        return fmt_time(datetime.fromisoformat(value))
+    except Exception:
+        return "-"
+
+def appointments_body(conn, mode, hospital=None, context_hospital=None,
+                      doctor_id=None, status="all"):
+    """Booked appointments list, separate from the Reception queue.
+
+    Today only, own hospital only (demo = demo sample hospital). Shows token,
+    patient, doctor, booked time + approx turn, status and mobile.
+    """
+    context = context_hospital or hospital
+    hid = context["id"] if context else None
+    if hid is not None:
+        ensure_doctors(conn, mode, hid)
+    all_state = queue_state(conn, mode, hospital_id=hid)
+    docs = all_state["doctors"]
+    filt = None if doctor_id in (None, "", "all") else str(doctor_id)
+    if filt and filt not in {str(d["id"]) for d in docs}:
+        filt = None
+    status = status if status in ("waiting", "serving", "done", "absent",
+                                   "cancelled") else "all"
+    banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
+    demo_note = ("<p class='small'><b>DEMO sample appointments</b> · City Care Clinic.</p>"
+                 if mode == "demo" else "")
+    chips = "<div class='chips'>"
+    chips += (f"<a class='btn{' btn2' if filt else ''}' "
+              f"href='/appointments?mode={mode}&doctor_id=all&status={status}'>All doctors</a>")
+    for d in docs:
+        cls = "btn" if filt == str(d["id"]) else "btn btn2"
+        chips += (f"<a class='{cls}' href='/appointments?mode={mode}"
+                  f"&doctor_id={d['id']}&status={status}'>"
+                  f"{'🔴' if doctor_on_leave(d) else '🟢'} {html.escape(d['name'])}</a>")
+    chips += "</div><div class='chips'>"
+    for value, label in (("all", "All status"), ("waiting", "Waiting"),
+                         ("serving", "Serving"), ("done", "Done"),
+                         ("absent", "Absent"), ("cancelled", "Cancelled")):
+        cls = "btn" if status == value else "btn btn2"
+        chips += (f"<a class='{cls}' href='/appointments?mode={mode}"
+                  f"&doctor_id={filt or 'all'}&status={value}'>{label}</a>")
+    chips += "</div>"
+    rows_html = ""
+    shown = 0
+    for d in docs:
+        if filt and str(d["id"]) != filt:
+            continue
+        state = queue_state(conn, mode, doctor_id=d["id"], hospital_id=hid)
+        for p in state["rows"]:
+            if status != "all" and p["status"] != status:
+                continue
+            shown += 1
+            c = calc_for(p, state)
+            source = "Booked from home" if p["source"] == "home" else "Walk-in"
+            rows_html += f"""<div class='apptrow'>
+            <div class='appttoken'><span>TOKEN</span><b>{p['token']}</b></div>
+            <div class='apptinfo'><b>{html.escape(p['name'])}</b>
+            <span class='statuspill {html.escape(p['status'])}'>{html.escape(p['status'])}</span>
+            <div class='small'>🩺 {html.escape(doctor_label(d))}<br>
+            🕘 Booked {_fmt_created(p.get('created'))} · Approx turn {fmt_time(c['turn'])} · {source}<br>
+            📱 <a href='tel:{html.escape(p['phone'] or '')}'>{html.escape(p['phone'] or '-')}</a>
+            {(' · ✉️ ' + html.escape(p['email'])) if p.get('email') else ''}</div></div></div>"""
+    if not rows_html:
+        rows_html = ("<p class='small'>No appointments today yet. When a patient "
+                     "books a token, it will show here automatically.</p>")
+    return banner + f"""<div class='card'><h3>🗓 Appointments</h3>{demo_note}
+    <p class='small'>Booked appointments today · {shown} shown · Waiting {len(all_state['waiting'])}
+    · Today total {all_state['today_total']}. This list is separate from Reception queue.</p>
+    {chips}{rows_html}</div>"""
+
+
+def history_body(conn, mode, hospital=None, context_hospital=None, date_value="today"):
+    """Hospital History tab: Yesterday / Today / custom date.
+
+    Shows total appointments that day, done/waiting/serving/cancelled/absent
+    counts, and lists all appointments (doctor, patient, token, status).
+    Own hospital only (demo = demo sample hospital), separate from Reception.
+    """
+    context = context_hospital or hospital
+    hid = context["id"] if context else None
+    if hid is not None:
+        ensure_doctors(conn, mode, hid)
+    today = now().date(); yesterday = today - timedelta(days=1)
+    raw = (date_value or "today").strip().lower(); note = ""
+    if raw in ("", "today"):
+        day, label = today, "Today"
+    elif raw == "yesterday":
+        day, label = yesterday, "Yesterday"
+    else:
+        try:
+            day = datetime.strptime(raw, "%Y-%m-%d").date()
+            label = ("Today" if day == today else
+                     "Yesterday" if day == yesterday else "Custom date")
+        except ValueError:
+            day, label = today, "Today"
+            note = "That date was not correct, so today is shown."
+    day_str = day.isoformat(); nice = day.strftime("%d %b %Y")
+    rows = [dict(r) for r in conn.execute(
+        "SELECT p.*, d.name AS doctor_name, d.specialty AS doctor_specialty "
+        "FROM patients p LEFT JOIN doctors d ON d.id=p.doctor_id "
+        "WHERE p.mode=? AND p.day=? AND p.hospital_id=? "
+        "ORDER BY d.name, p.token, p.id", (mode, day_str, hid)).fetchall()] if hid else []
+    counts = {k: sum(1 for r in rows if r["status"] == k)
+              for k in ("done", "waiting", "serving", "cancelled", "absent")}
+    banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
+    demo_note = ("<p class='small'><b>DEMO sample history</b> · City Care Clinic "
+                 "sample patients only.</p>" if mode == "demo" else "")
+    count_cards = "".join(
+        f"<div class='hc'><b>{n}</b><span>{t}</span></div>" for t, n in [
+            ("Total appointments", len(rows)), ("Done", counts["done"]),
+            ("Waiting", counts["waiting"]), ("Serving", counts["serving"]),
+            ("Cancelled", counts["cancelled"]), ("Absent", counts["absent"])])
+    rows_html = ""
+    for r in rows:
+        doctor_label = html.escape(r.get("doctor_name") or "Doctor")
+        if r.get("doctor_specialty"):
+            doctor_label += " - " + html.escape(r["doctor_specialty"])
+        source = "Booked from home" if r.get("source") == "home" else "Walk-in"
+        rows_html += f"""<div class='apptrow'>
+        <div class='appttoken'><span>TOKEN</span><b>{r['token']}</b></div>
+        <div class='apptinfo'><b>{html.escape(r['name'])}</b>
+        <span class='statuspill {html.escape(r['status'])}'>{html.escape(r['status'])}</span>
+        <div class='small'>🩺 {doctor_label}<br>
+        🕘 Booked {_fmt_created(r.get('created'))} · {source}<br>
+        📱 <a href='tel:{html.escape(r['phone'] or '')}'>{html.escape(r['phone'] or '-')}</a></div></div></div>"""
+    if not rows_html:
+        rows_html = f"<p class='small'>No appointments on {nice}.</p>"
+    return banner + f"""<div class='card'><h3>📅 History — {label}</h3>{demo_note}
+    <p class='small'>{nice} · all appointments that day. Separate from Reception queue.</p>
+    {("<p class='small'><b>" + html.escape(note) + "</b></p>") if note else ""}
+    <div class='chips'><a class='btn{" btn2" if day != yesterday else ""}'
+    href='/history?mode={mode}&date=yesterday'>Yesterday</a>
+    <a class='btn{" btn2" if day != today else ""}'
+    href='/history?mode={mode}&date=today'>Today</a></div>
+    <form method='get' action='/history'><input type='hidden' name='mode' value='{mode}'>
+    <label>Custom date</label><input type='date' name='date' value='{day_str}' required>
+    <button style='width:100%'>Show this date</button></form>
+    <div class='histcounts'>{count_cards}</div>{rows_html}</div>"""
 
 def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base="", reports_msg=""):
     """Grouped by doctor; doctor_id filters to one doctor. Hospital-scoped."""
@@ -3482,33 +3929,97 @@ def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base="", r
         body += f"""<form method="post" action="/action"><input type="hidden" name="mode" value="demo"><input type="hidden" name="back" value="/reception"><button name="action" value="reset_demo" class="btn2">Reset demo</button></form>"""
     return body
 
-def doctor_body(conn, mode, doctor_id=None, hospital=None, msg=""):
-    hid = hospital["id"] if hospital else None
+def doctor_unlock_form(mode, locked_name=""):
+    """Hospital-password unlock: only way to change doctor / return to admin."""
+    who = f" {html.escape(locked_name)}" if locked_name else ""
+    return f"""<details class='unlockbox'><summary>🔓 Change doctor / unlock{who}</summary>
+    <p class='small'>Changing doctor needs hospital password. After unlock, select
+    <b>I am Dr …</b> again, or use Reception as hospital admin for all doctors.</p>
+    <form method="post" action="/doctor_unlock">
+    <input type="hidden" name="mode" value="{mode}">
+    <label>Hospital password</label>
+    <input name="password" type="password" required autocomplete="current-password"
+           placeholder="Hospital password">
+    <button class="btn2" type="submit">Unlock with hospital password</button>
+    </form></details>"""
+
+def doctor_locked_notice_body(mode, hospital, lock, msg=""):
+    """Locked to another mode/doctor: no queue, no select, unlock only."""
+    banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
+    err = f"<div class='card err'>{html.escape(msg)}</div>" if msg else ""
+    locked = lock["doctor"] if lock else None
+    locked_label = doctor_label(locked) if locked else "another doctor"
+    locked_mode = "Demo" if lock and lock["mode"] == "demo" else "Live clinic"
+    return banner + err + f"""<div class='card'><div class='lockbanner'>
+    <b>🔒 Locked to {html.escape(locked_label)}</b>
+    <div class='small'>{locked_mode} doctor lock is on for this screen. Other doctor
+    queue is not shown and Next cannot be pressed for another doctor.</div></div>
+    {doctor_unlock_form(mode, locked["name"] if locked else "")}</div>"""
+
+def doctor_body(conn, mode, doctor_id=None, hospital=None, msg="",
+                locked_doctor=None, lock=None, context_hospital=None):
+    """Doctor page with lock.
+
+    No lock yet: first select 'I am Dr X' (no queue, no Next).
+    Locked: only that doctor's queue/patients/history, no other doctor chips.
+    doctor_id in the URL never selects/switches a doctor by itself.
+    """
+    context = context_hospital or hospital
+    hid = context["id"] if context else None
     if hid is not None:
         ensure_doctors(conn, mode, hid)
-    doctor = get_doctor(conn, mode, doctor_id, hid)  # raises cross-hospital
+    banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
+    err = f"<div class='card err'>{html.escape(msg)}</div>" if msg else ""
+    demo_note = ("<p class='small'><b>DEMO sample queue</b> · City Care Clinic. "
+                 "Select I am Dr … to test the doctor lock. Unlock uses your "
+                 "hospital password.</p>" if mode == "demo" else "")
+    if lock and not locked_doctor:
+        return doctor_locked_notice_body(mode, hospital, lock, msg)
+    if not locked_doctor:
+        docs = ensure_doctors(conn, mode, hid) if hid is not None else list_doctors(conn, mode)
+        cards = ""
+        for d in docs:
+            cards += f"""<form method="post" action="/doctor_lock">
+            <input type="hidden" name="mode" value="{mode}">
+            <input type="hidden" name="doctor_id" value="{d['id']}">
+            <button class="iamdoctor" type="submit">{doctor_avatar_svg(d['name'])}
+            <span class="iam">I am</span><b>{html.escape(d['name'])}</b>
+            <span>{html.escape(d.get('specialty') or '')}</span>
+            <span>{'🔴 On Leave Today' if doctor_on_leave(d) else '🟢 Available'}</span>
+            </button></form>"""
+        return banner + err + f"""<div class='card'><h3>🩺 Who are you?</h3>
+        {demo_note}
+        <p class='small'>First select <b>I am Dr …</b>. This screen will lock to
+        only your queue. You cannot press Next for another doctor. Changing
+        doctor needs hospital password.</p>
+        <div class='doctorlockgrid'>{cards}</div></div>"""
+    doctor = locked_doctor
+    # Locked doctor must belong to this mode + context hospital.
+    doctor = get_doctor(conn, mode, doctor["id"], hid)
     state = queue_state(conn, mode, doctor_id=doctor["id"], hospital_id=hid)
     serving = state["serving"]
     nxt = ", ".join(str(r["token"]) for r in state["waiting"][:5]) or "None"
-    banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
-    err = f"<div class='card err'>{html.escape(msg)}</div>" if msg else ""
     patients_html = ""
     if state["rows"]:
         patients_html = "<div class='card'><h3>Patients</h3>"
         for p in state["rows"]:
             patients_html += (f"<div class='row'><div><b>{p['token']}. {html.escape(p['name'])}</b>"
                               f"<div class='small'>{p['status']} · {html.escape(p['phone'] or '')}</div></div></div>"
-                              + staff_history_details(conn, mode, hospital, p["phone"]))
+                              + staff_history_details(conn, mode, context, p["phone"],
+                                                      doctor_id=doctor["id"]))
         patients_html += "</div>"
-    return banner + err + f"""<div class='card'><div class='small'>Select doctor</div>
-    {doctor_chips(mode, state['doctors'], doctor['id'], '/doctor')}
+    return banner + err + f"""<div class='card'>
+    <div class='lockbanner'><b>🔒 I am {html.escape(doctor['name'])}</b>
+    <div class='small'>Locked to only your queue. Other doctors are not shown here.
+    {'DEMO sample queue. ' if mode == 'demo' else ''}Changing doctor needs hospital password.</div></div>
     <div class='small'>{html.escape(doctor_label(doctor))} · Now serving</div>{doctor_status_pill(doctor)}
     <div class='big'>{'Token '+str(serving['token'])+' · '+html.escape(serving['name']) if serving else 'No patient in room'}</div>
     <p>Next tokens: {nxt}<br>Waiting: {len(state['waiting'])} · Average consultation: {state['avg']} mins</p>
     <form method="post" action="/action"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="doctor_id" value="{doctor['id']}"><input type="hidden" name="back" value="/doctor">
     <button name="action" value="next" style="width:100%;font-size:17px;padding:12px">Next</button><br><br>
     <button name="action" value="complete_next" class="btn2">Complete only</button>
-    <button name="action" value="absent_next" class="btn2">Absent / Skip</button></form></div>{patients_html}"""
+    <button name="action" value="absent_next" class="btn2">Absent / Skip</button></form>
+    {doctor_unlock_form(mode, doctor['name'])}</div>{patients_html}"""
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
