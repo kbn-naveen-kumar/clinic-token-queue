@@ -4,7 +4,7 @@ Automatic confirmation email via Gmail SMTP when GMAIL_USER + GMAIL_APP_PASSWORD
 env set (Brevo/Resend fallback if Gmail vars absent).
 Never hardcode passwords/API keys. Run: python3 app.py  (PORT env, default 5000)
 """
-import hashlib, hmac, html, json, os, re, secrets, smtplib, sqlite3, urllib.request, urllib.error
+import hashlib, hmac, html, json, math, os, re, secrets, smtplib, sqlite3, urllib.request, urllib.error
 from email.message import EmailMessage
 from email.utils import formataddr
 from datetime import datetime, timedelta, timezone
@@ -47,6 +47,7 @@ DEMO_HOSPITAL_PROFILE = {
     "address": "100 Feet Road, Indiranagar, Bengaluru",
     "open_time": "09:00", "close_time": "21:00",
     "maps_url": "https://www.google.com/maps/search/?api=1&query=City+Care+Clinic+Bengaluru",
+    "latitude": 12.9784, "longitude": 77.6408,  # Indiranagar, Bengaluru (approx)
 }
 
 def fmt_clock(value):
@@ -75,6 +76,13 @@ def hospital_label(hospital, fallback="Clinic"):
     name = hospital.get("hospital_name") or fallback
     area = (hospital.get("area") or "").strip()
     return f"{name}, {area}" if area else name
+
+def haversine_km(lat1, lon1, lat2, lon2):
+    """Great-circle distance in km between two lat/lng points."""
+    lat1, lon1, lat2, lon2 = map(math.radians, (float(lat1), float(lon1), float(lat2), float(lon2)))
+    dlat, dlon = lat2 - lat1, lon2 - lon1
+    a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
 
 def slugify(name):
     slug = re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
@@ -233,7 +241,7 @@ def db():
         password_hash TEXT, created TEXT, area TEXT DEFAULT '', slug TEXT,
         is_demo INTEGER DEFAULT 0, phone TEXT DEFAULT '', email TEXT DEFAULT '',
         address TEXT DEFAULT '', open_time TEXT DEFAULT '',
-        close_time TEXT DEFAULT '', maps_url TEXT DEFAULT '')""")
+        close_time TEXT DEFAULT '', maps_url TEXT DEFAULT '', latitude REAL, longitude REAL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS sessions(
         token_hash TEXT PRIMARY KEY, role TEXT, account_id INTEGER,
         created TEXT, expires TEXT)""")
@@ -252,6 +260,8 @@ def db():
     _add_column(conn, "hospital_accounts", "is_demo", "INTEGER DEFAULT 0")
     for _col in ("phone", "email", "address", "open_time", "close_time", "maps_url"):
         _add_column(conn, "hospital_accounts", _col, "TEXT DEFAULT ''")
+    _add_column(conn, "hospital_accounts", "latitude", "REAL")
+    _add_column(conn, "hospital_accounts", "longitude", "REAL")
     # Old doctors table had UNIQUE(mode,name,specialty): that blocks two hospitals
     # having the same default doctor names, so rebuild without it (ids preserved).
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='doctors'").fetchone()
@@ -271,24 +281,25 @@ def db():
     if not hospital_by_slug(conn, DEMO_HOSPITAL_SLUG):
         conn.execute("INSERT OR IGNORE INTO hospital_accounts"
                      "(hospital_name,login_id,password_hash,created,area,slug,is_demo,"
-                     "phone,email,address,open_time,close_time,maps_url) "
-                     "VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?)",
+                     "phone,email,address,open_time,close_time,maps_url,latitude,longitude) "
+                     "VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?,?,?)",
                      (DEMO_HOSPITAL_NAME, "demo@clinic.local",
                       hash_password(secrets.token_urlsafe(24)), now().isoformat(),
                       DEMO_HOSPITAL_AREA, DEMO_HOSPITAL_SLUG,
                       DEMO_HOSPITAL_PROFILE["phone"], DEMO_HOSPITAL_PROFILE["email"],
                       DEMO_HOSPITAL_PROFILE["address"], DEMO_HOSPITAL_PROFILE["open_time"],
-                      DEMO_HOSPITAL_PROFILE["close_time"], DEMO_HOSPITAL_PROFILE["maps_url"]))
+                      DEMO_HOSPITAL_PROFILE["close_time"], DEMO_HOSPITAL_PROFILE["maps_url"],
+                      DEMO_HOSPITAL_PROFILE["latitude"], DEMO_HOSPITAL_PROFILE["longitude"]))
         conn.commit()
     demo = demo_hospital(conn)
     if demo:  # backfill sample profile on demo rows created before profile fields
         conn.execute("UPDATE hospital_accounts SET area=?, phone=?, email=?, address=?, "
-                     "open_time=?, close_time=?, maps_url=? WHERE id=? AND "
-                     "(COALESCE(address,'')='' OR COALESCE(open_time,'')='')",
+                     "open_time=?, close_time=?, maps_url=?, latitude=?, longitude=? WHERE id=? AND "
+                     "(COALESCE(address,'')='' OR COALESCE(open_time,'')='' OR latitude IS NULL)",
                      (DEMO_HOSPITAL_AREA, DEMO_HOSPITAL_PROFILE["phone"],
                       DEMO_HOSPITAL_PROFILE["email"], DEMO_HOSPITAL_PROFILE["address"],
                       DEMO_HOSPITAL_PROFILE["open_time"], DEMO_HOSPITAL_PROFILE["close_time"],
-                      DEMO_HOSPITAL_PROFILE["maps_url"], demo["id"]))
+                      DEMO_HOSPITAL_PROFILE["maps_url"], DEMO_HOSPITAL_PROFILE["latitude"], DEMO_HOSPITAL_PROFILE["longitude"], demo["id"]))
         conn.commit()
         demo = demo_hospital(conn)
     # Backfill slugs for hospitals created before own-link support.
@@ -416,8 +427,20 @@ def _clean_maps_url(value):
         raise ValueError("Enter correct Google Maps link (starts with https://)")
     return url
 
+def _clean_coord(value, label, low, high):
+    if value in (None, ""):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Enter correct hospital {label}")
+    if not (low <= number <= high):
+        raise ValueError(f"Enter correct hospital {label}")
+    return round(number, 7)
+
 def _clean_hospital_profile(hospital_name, area="", phone="", email="", address="",
-                            open_time="", close_time="", maps_url=""):
+                            open_time="", close_time="", maps_url="",
+                            latitude=None, longitude=None):
     hospital_name = (hospital_name or "").strip()
     if not hospital_name:
         raise ValueError("Hospital name is required")
@@ -431,7 +454,9 @@ def _clean_hospital_profile(hospital_name, area="", phone="", email="", address=
             "phone": phone, "email": email, "address": (address or "").strip(),
             "open_time": _clean_time(open_time, "open"),
             "close_time": _clean_time(close_time, "close"),
-            "maps_url": _clean_maps_url(maps_url)}
+            "maps_url": _clean_maps_url(maps_url),
+            "latitude": _clean_coord(latitude, "latitude", -90, 90),
+            "longitude": _clean_coord(longitude, "longitude", -180, 180)}
 
 def _hospital_duplicate(conn, login_id, phone, email, exclude_id=None):
     rows = conn.execute("SELECT id, login_id, phone, email FROM hospital_accounts "
@@ -449,7 +474,7 @@ def _hospital_duplicate(conn, login_id, phone, email, exclude_id=None):
 
 def create_hospital_account(conn, hospital_name, identifier, password, area="",
                             phone="", email="", address="", open_time="",
-                            close_time="", maps_url=""):
+                            close_time="", maps_url="", latitude=None, longitude=None):
     # identifier kept for old callers/forms; new form sends phone + email fields.
     if identifier and not (phone or "").strip() and not (email or "").strip():
         if "@" in str(identifier):
@@ -457,7 +482,7 @@ def create_hospital_account(conn, hospital_name, identifier, password, area="",
         else:
             phone = identifier
     profile = _clean_hospital_profile(hospital_name, area, phone, email, address,
-                                      open_time, close_time, maps_url)
+                                      open_time, close_time, maps_url, latitude, longitude)
     if not profile["phone"] and not profile["email"]:
         raise ValueError("Enter hospital phone or email for login")
     login_id = profile["email"] or profile["phone"]
@@ -468,12 +493,13 @@ def create_hospital_account(conn, hospital_name, identifier, password, area="",
     slug = _unique_slug(conn, profile["hospital_name"])
     cur = conn.execute("INSERT INTO hospital_accounts"
                        "(hospital_name,login_id,password_hash,created,area,slug,is_demo,"
-                       "phone,email,address,open_time,close_time,maps_url) "
-                       "VALUES(?,?,?,?,?,?,0,?,?,?,?,?,?)",
+                       "phone,email,address,open_time,close_time,maps_url,latitude,longitude) "
+                       "VALUES(?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)",
                        (profile["hospital_name"], login_id, hash_password(password),
                         now().isoformat(), profile["area"], slug, profile["phone"],
                         profile["email"], profile["address"], profile["open_time"],
-                        profile["close_time"], profile["maps_url"]))
+                        profile["close_time"], profile["maps_url"],
+                        profile["latitude"], profile["longitude"]))
     hosp_id = cur.lastrowid
     if first_hospital:
         # Claim legacy/unassigned live doctors+patients so existing data is not lost.
@@ -485,10 +511,17 @@ def create_hospital_account(conn, hospital_name, identifier, password, area="",
 
 def update_hospital_profile(conn, hospital_id, hospital_name, area="", phone="",
                             email="", address="", open_time="", close_time="",
-                            maps_url=""):
+                            maps_url="", latitude=None, longitude=None):
     """Edit profile; slug (patient link/QR) stays the same even if name changes."""
+    # Blank coordinate fields on an old form keep the saved hospital location.
+    if latitude in (None, "") or longitude in (None, ""):
+        row = conn.execute("SELECT latitude, longitude FROM hospital_accounts WHERE id=?",
+                           (int(hospital_id),)).fetchone()
+        if row:
+            latitude = row["latitude"] if latitude in (None, "") else latitude
+            longitude = row["longitude"] if longitude in (None, "") else longitude
     profile = _clean_hospital_profile(hospital_name, area, phone, email, address,
-                                      open_time, close_time, maps_url)
+                                      open_time, close_time, maps_url, latitude, longitude)
     if not profile["phone"] and not profile["email"]:
         raise ValueError("Enter hospital phone or email for login")
     login_id = profile["email"] or profile["phone"]
@@ -496,11 +529,12 @@ def update_hospital_profile(conn, hospital_id, hospital_name, area="", phone="",
                            exclude_id=int(hospital_id)):
         raise ValueError("This email/mobile is already registered. Please login.")
     cur = conn.execute("UPDATE hospital_accounts SET hospital_name=?, login_id=?, area=?, "
-                       "phone=?, email=?, address=?, open_time=?, close_time=?, maps_url=? "
-                       "WHERE id=?",
+                       "phone=?, email=?, address=?, open_time=?, close_time=?, maps_url=?, "
+                       "latitude=?, longitude=? WHERE id=?",
                        (profile["hospital_name"], login_id, profile["area"], profile["phone"],
                         profile["email"], profile["address"], profile["open_time"],
-                        profile["close_time"], profile["maps_url"], int(hospital_id)))
+                        profile["close_time"], profile["maps_url"], profile["latitude"],
+                        profile["longitude"], int(hospital_id)))
     conn.commit()
     if not cur.rowcount:
         raise ValueError("Hospital not found")
@@ -804,7 +838,12 @@ def book_patient(conn, mode, name, phone, email="", distance_km=5, travel_mins=N
         raise ValueError("Enter 10 digit mobile number")
     if email and not EMAIL_RE.match(email):
         raise ValueError("Enter correct email")
-    distance_km = float(distance_km or 0)
+    try:
+        distance_km = float(distance_km or 0)
+    except (TypeError, ValueError):
+        raise ValueError("Enter correct distance km")
+    if distance_km < 0 or distance_km > 500:
+        raise ValueError("Enter correct distance km")
     if source == "walkin":
         distance_km, travel_mins = 0, 0
     elif travel_mins in (None, ""):
@@ -963,6 +1002,55 @@ setInterval(()=>{let el=document.getElementById('comenow');if(el&&soundOn&&!mute
 setTimeout(()=>location.reload(),60000);
 </script>"""
 
+JS_LOCATION = """<script>
+// Location is requested only when the person taps the button.
+function haversineKm(lat1,lon1,lat2,lon2){let r=Math.PI/180;
+  let a=Math.sin((lat2-lat1)*r/2)**2+Math.cos(lat1*r)*Math.cos(lat2*r)*Math.sin((lon2-lon1)*r/2)**2;
+  return 6371*2*Math.asin(Math.min(1,Math.sqrt(a)))}
+function setLocStatus(id,text){let el=document.getElementById(id);if(el)el.textContent=text}
+function allowPatientLocation(hospitalLat,hospitalLng){
+  if(hospitalLat===null||hospitalLng===null){
+    setLocStatus('location-status','Hospital location not set. Choose distance manually below.');return}
+  if(!navigator.geolocation){
+    setLocStatus('location-status','Location not available. Choose distance manually below.');return}
+  setLocStatus('location-status','Finding your location...');
+  navigator.geolocation.getCurrentPosition(function(pos){
+    let km=haversineKm(pos.coords.latitude,pos.coords.longitude,hospitalLat,hospitalLng);
+    let shown=Math.round(km*10)/10, travel=Math.max(1,Math.round(shown*3));
+    document.getElementById('distance_km').value=shown;
+    let travelInput=document.getElementById('travel_mins');
+    if(travelInput&&!travelInput.value)travelInput.value=travel;
+    setLocStatus('location-status','You are '+shown+' km from hospital, travel approx '+travel+' mins');
+  },function(){
+    setLocStatus('location-status','Location not allowed. Choose distance manually below.');
+  },{timeout:10000,maximumAge:60000})}
+function useHospitalLocation(){
+  if(!navigator.geolocation){
+    setLocStatus('hospital-location-status','Location not available. Enter latitude/longitude manually.');return}
+  setLocStatus('hospital-location-status','Finding hospital location...');
+  navigator.geolocation.getCurrentPosition(function(pos){
+    document.getElementById('hospital_latitude').value=pos.coords.latitude.toFixed(7);
+    document.getElementById('hospital_longitude').value=pos.coords.longitude.toFixed(7);
+    setLocStatus('hospital-location-status','Hospital location saved in form. Tap Sign Up / Save.');
+  },function(){
+    setLocStatus('hospital-location-status','Location not allowed. Enter latitude/longitude manually.');
+  },{timeout:10000,maximumAge:60000})}
+function setDistance(km){document.getElementById('distance_km').value=km;
+  let travelInput=document.getElementById('travel_mins');
+  if(travelInput)travelInput.value=Math.max(1,Math.round(km*3));
+  setLocStatus('location-status','Distance '+km+' km, travel approx '+Math.max(1,Math.round(km*3))+' mins')}
+</script>"""
+
+def hospital_location_fields(values=None):
+    v = values or {}
+    def val(k):
+        value = v.get(k)
+        return "" if value is None else html.escape(str(value), quote=True)
+    return f"""<button type="button" class="btn2" style="width:100%" onclick="useHospitalLocation()">📍 Use hospital current location</button>
+    <p class='small' id='hospital-location-status'>Tap when you are at the hospital. This helps calculate patient distance automatically.</p>
+    <div class="grid"><div><label>Latitude (optional)</label><input id="hospital_latitude" name="latitude" inputmode="decimal" value="{val('latitude')}" placeholder="12.9784000"></div>
+    <div><label>Longitude (optional)</label><input id="hospital_longitude" name="longitude" inputmode="decimal" value="{val('longitude')}" placeholder="77.6408000"></div></div>{JS_LOCATION}"""
+
 def page(title, body, mode, role="landing", path="/", hospital_slug=None):
     """Role-aware nav: patient never sees Reception/Doctor tabs and vice versa."""
     other = "live" if mode == "demo" else "demo"
@@ -1013,7 +1101,7 @@ def hospital_link_card(hospital, base=""):
     return (f"<div class='card'><h3>Your patient link + QR</h3>"
             f"<p class='small'>Print this QR in your hospital. Patient scans it, "
             f"<b>{html.escape(hospital['hospital_name'])}</b> opens automatically - "
-            f"only your doctors show.</p>{qr_html}"
+            f"no patient login, only your doctors show.</p>{qr_html}"
             f"<p class='hospitallink'><a href='{html.escape(link, quote=True)}'>{html.escape(link)}</a></p>"
             f"<button class='btn2' onclick='window.print()'>Print QR</button></div>")
 
@@ -1072,16 +1160,17 @@ def hospital_profile_card(mode, hospital, msg=""):
     <div class="grid"><div><label>Open time</label><input name="open_time" type="time" value="{val('open_time')}"></div>
     <div><label>Close time</label><input name="close_time" type="time" value="{val('close_time')}"></div></div>
     <label>Google Maps link (optional)</label><input name="maps_url" type="url" value="{val('maps_url')}" placeholder="https://maps.google.com/...">
+    {hospital_location_fields(hospital)}
     <button class="btn2">Save hospital details</button></form></details></div>"""
 
 def landing_body(mode):
     note = ("Demo sample queue - for testing" if mode == "demo"
             else "Live clinic - today's real queue")
     return f"""<div class="rolegrid">
-<a class="rolecard patientcard" href="/patient/login?mode={mode}"><span class="icon">🧑</span>
-<b>Login as Patient</b><span>Book token, select doctor, track your turn from home</span></a>
+<a class="rolecard patientcard" href="/patient?mode={mode}"><span class="icon">🧑</span>
+<b>Book Token as Patient</b><span>No login. Select doctor, allow location, track your turn from home</span></a>
 <a class="rolecard hospitalcard" href="/hospital/login?mode={mode}"><span class="icon">🏥</span>
-<b>Login as Hospital</b><span>Reception and Doctor pages for clinic staff</span></a>
+<b>Hospital Login</b><span>Reception and Doctor pages for clinic staff</span></a>
 </div><p class="small" style="text-align:center">{note}</p>"""
 
 def account_banner(mode, label):
@@ -1128,6 +1217,7 @@ def auth_body(role, kind, mode, msg="", values=None, hospital=None):
         <div class="grid"><div><label>Open time (optional)</label><input name="open_time" type="time" value="{val('open_time')}"></div>
         <div><label>Close time (optional)</label><input name="close_time" type="time" value="{val('close_time')}"></div></div>
         <label>Google Maps link (optional)</label><input name="maps_url" type="url" value="{val('maps_url')}" placeholder="https://maps.google.com/...">
+        {hospital_location_fields(v)}
         <label>Password *</label><input name="password" type="password" required autocomplete="new-password">
         <button style="width:100%">Sign Up</button></form>
         <p class='small'>Already have account? <a href="/hospital/login?mode={mode}">Hospital Login</a></p></div>"""
@@ -1210,16 +1300,21 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
         <button onclick='enableSound()'>Enable sound</button> <button class='btn2' onclick='testSound()'>Test sound</button> <button class='btn2' onclick='muteSound()'>Mute</button>
         <p class='small'>Vibration works on Android; iPhone uses sound + banner.</p></div>{JS_ALERT}"""
     opts = doctor_options(state["doctors"], doctor["id"])
+    hospital_lat = repr(float(hospital["latitude"])) if hospital.get("latitude") is not None else "null"
+    hospital_lng = repr(float(hospital["longitude"])) if hospital.get("longitude") is not None else "null"
     body += f"""<div class='card'><h3>Book token from home</h3><form method="post" action="/book">
     <input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
     <label>Select doctor</label><select name="doctor_id">{opts}</select>
     <div class="grid"><div><label>Name</label><input name="name" required value="{html.escape(account['name'], quote=True) if account else ''}"></div>
     <div><label>Mobile</label><input name="phone" inputmode="tel" required value="{html.escape(account['phone'], quote=True) if account else ''}"></div></div>
     <label>Email (confirmation mail)</label><input name="email" type="email" placeholder="you@example.com" value="{html.escape(account.get('email') or '', quote=True) if account else ''}">
-    <div class="grid"><div><label>Distance km</label><select name="distance_km">
-    <option value="1.5">Near 1-2 km</option><option value="5" selected>5 km</option><option value="10">10 km</option><option value="15">15 km+</option></select></div>
-    <div><label>Travel mins (optional)</label><input name="travel_mins" type="number" min="1" placeholder="Auto"></div></div>
-    <button style="width:100%">Book Token</button></form></div>
+    <label>Your location</label>
+    <button type="button" class="btn2" style="width:100%" onclick="allowPatientLocation({hospital_lat},{hospital_lng})">📍 Allow my location</button>
+    <p class='small' id='location-status'>Tap to calculate distance from hospital automatically. Or choose distance manually below.</p>
+    <div class="chips"><button type="button" class="btn2" onclick="setDistance(1.5)">Near 1-2 km</button><button type="button" class="btn2" onclick="setDistance(5)">5 km</button><button type="button" class="btn2" onclick="setDistance(10)">10 km</button><button type="button" class="btn2" onclick="setDistance(15)">15 km+</button></div>
+    <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="5" required></div>
+    <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" placeholder="Auto"></div></div>
+    <button style="width:100%">Book Token</button></form>{JS_LOCATION}</div>
     <div class='card'><h3>Track token</h3><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
     <label>Select doctor</label><select name="doctor_id">{opts}</select>
     <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></div>"""
@@ -1270,8 +1365,13 @@ def application(environ, start_response):
             hospital_slug = form.get("hospital", hospital_slug)
             if mode == "demo":
                 seed_demo(conn)
-            if path in ("/patient/signup", "/patient/login", "/hospital/signup", "/hospital/login"):
-                role = "patient" if path.startswith("/patient/") else "hospital"
+            if path in ("/patient/signup", "/patient/login"):
+                ctx = resolve_hospital_context(conn, mode, hospital_slug)
+                hosp = ctx.get("hospital")
+                dest = f"/patient?mode={ctx['mode']}" + (f"&hospital={hosp['slug']}" if hosp else "")
+                return redirect(dest)
+            if path in ("/hospital/signup", "/hospital/login"):
+                role = "hospital"
                 kind = path.rsplit("/", 1)[1]
                 ctx = resolve_hospital_context(conn, mode, hospital_slug) if role == "patient" else {}
                 hosp = ctx.get("hospital")
@@ -1289,7 +1389,8 @@ def application(environ, start_response):
                             form.get("password", ""), form.get("area", ""),
                             phone=form.get("phone", ""), email=form.get("email", ""),
                             address=form.get("address", ""), open_time=form.get("open_time", ""),
-                            close_time=form.get("close_time", ""), maps_url=form.get("maps_url", ""))
+                            close_time=form.get("close_time", ""), maps_url=form.get("maps_url", ""),
+                            latitude=form.get("latitude"), longitude=form.get("longitude"))
                     else:
                         acct = login_hospital_account(conn, form.get("identifier"), form.get("password", ""))
                     token = create_session(conn, role, acct["id"])
@@ -1306,11 +1407,6 @@ def application(environ, start_response):
                 delete_session(conn, environ)
                 return redirect(f"/?mode={mode}",
                                 [("Set-Cookie", clear_cookie_header(environ))])
-            elif path == "/book" and not patient_acct:
-                ctx = resolve_hospital_context(conn, mode, hospital_slug)
-                hosp = ctx.get("hospital")
-                dest = f"/patient/login?mode={ctx['mode']}" + (f"&hospital={hosp['slug']}" if hosp else "")
-                return redirect(dest)
             elif path in ("/walkin", "/add_doctor", "/edit_doctor", "/delete_doctor", "/action", "/edit_hospital") and not hospital_acct:
                 return redirect(f"/hospital/login?mode={mode}")
             elif path == "/edit_hospital":
@@ -1319,7 +1415,8 @@ def application(environ, start_response):
                         conn, hospital_acct["id"], form.get("hospital_name"),
                         form.get("area", ""), form.get("phone", ""), form.get("email", ""),
                         form.get("address", ""), form.get("open_time", ""),
-                        form.get("close_time", ""), form.get("maps_url", ""))
+                        form.get("close_time", ""), form.get("maps_url", ""),
+                        form.get("latitude"), form.get("longitude"))
                     out = page("Hospital", hospital_body(mode, updated, base,
                                msg=""), mode, "hospital", "/hospital")
                     out = out.replace("<h3>Hospital details</h3>",
@@ -1328,7 +1425,7 @@ def application(environ, start_response):
                     # Keep typed values visible for correction, slug unchanged.
                     shown = {**hospital_acct, **{k: form.get(k, "") for k in
                              ("hospital_name", "area", "phone", "email", "address",
-                              "open_time", "close_time", "maps_url")}}
+                              "open_time", "close_time", "maps_url", "latitude", "longitude")}}
                     out = page("Hospital", hospital_body(mode, shown, base, msg=str(e)),
                                mode, "hospital", "/hospital")
             elif path == "/book":
@@ -1417,12 +1514,15 @@ def application(environ, start_response):
                 mode = "demo" if hosp.get("is_demo") else "live"
                 if mode == "demo":
                     seed_demo(conn)
-                if not patient_acct:
-                    return redirect(f"/patient/login?mode={mode}&hospital={hosp['slug']}")
                 ctx = {"hospital": hosp, "hospitals": [hosp], "needs_select": False, "mode": mode}
                 out = patient_page(mode, ctx, doc_id=doctor_id)
-        elif path in ("/patient/login", "/patient/signup", "/hospital/login", "/hospital/signup"):
-            role = "patient" if path.startswith("/patient/") else "hospital"
+        elif path in ("/patient/login", "/patient/signup"):
+            ctx = resolve_hospital_context(conn, mode, hospital_slug)
+            hosp = ctx.get("hospital")
+            dest = f"/patient?mode={ctx['mode']}" + (f"&hospital={hosp['slug']}" if hosp else "")
+            return redirect(dest)
+        elif path in ("/hospital/login", "/hospital/signup"):
+            role = "hospital"
             kind = path.rsplit("/", 1)[1]
             ctx = resolve_hospital_context(conn, mode, hospital_slug) if role == "patient" else {}
             hosp = ctx.get("hospital")
@@ -1438,9 +1538,6 @@ def application(environ, start_response):
         elif path == "/patient":
             ctx = resolve_hospital_context(conn, mode, hospital_slug)
             mode = ctx["mode"]; hosp = ctx.get("hospital")
-            if not patient_acct:
-                dest = f"/patient/login?mode={mode}" + (f"&hospital={hosp['slug']}" if hosp else "")
-                return redirect(dest)
             try:
                 out = patient_page(mode, ctx, doc_id=doctor_id)
             except ValueError as e:
@@ -1452,9 +1549,6 @@ def application(environ, start_response):
         elif path == "/track":
             ctx = resolve_hospital_context(conn, mode, hospital_slug)
             mode = ctx["mode"]; hosp = ctx.get("hospital")
-            if not patient_acct:
-                dest = f"/patient/login?mode={mode}" + (f"&hospital={hosp['slug']}" if hosp else "")
-                return redirect(dest)
             if not hosp:
                 out = patient_page(mode, ctx, "Select hospital first" if ctx.get("needs_select") else "")
             else:
@@ -1517,6 +1611,8 @@ def application(environ, start_response):
                                   "hospital_address": hosp.get("address") or "",
                                   "hospital_phone": hosp.get("phone") or "",
                                   "hospital_maps_url": hosp.get("maps_url") or "",
+                                  "hospital_latitude": hosp.get("latitude"),
+                                  "hospital_longitude": hosp.get("longitude"),
                                   "doctor": doctor_label(doctor), "doctor_id": doctor["id"],
                                   "serving": state["serving"]["token"] if state["serving"] else None,
                                   "waiting": len(state["waiting"]), "today_total": state["today_total"],

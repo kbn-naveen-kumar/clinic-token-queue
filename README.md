@@ -6,31 +6,42 @@ x average consultation time (default 7 mins, learned from completed visits).
 Reception walk-ins/fees/absent-recall, doctor Next/Complete/Absent, WhatsApp manual
 buttons, sound/voice/vibration alert on patient page. Demo queue separate; live starts empty.
 
-**Role landing page:** `/` shows two big cards - **Login as Patient** and **Login as
-Hospital**. Small Demo / Live clinic toggle on the landing page; `?mode=live` is
-preserved through every role link, auth form and nav toggle (default demo).
+**Easy role landing page:** `/` shows two big cards - **Book Token as Patient
+(No login)** and **Hospital Login**. Small Demo / Live clinic toggle on the landing
+page; `?mode=live` is preserved through role links and nav toggles (default demo).
 
-**Accounts (signup before login):** Patient: **New patient? Sign up** with name,
-mobile, optional email and password, then login with mobile + password. Booking page
-prefills name/mobile/email and has Logout. Hospital: **New hospital? Sign up** with
-hospital name (required), area/city, phone, email, password (required; phone or
-email is the login, both can be given and either logs in), plus optional full
-address, open time, close time and Google Maps link. There is no fee field.
-Hospital hub and Reception show **Hospital details** with an **Edit hospital
-details** form (name can change; the patient link slug + QR stays the same).
-Patient pages via `/h/<slug>`, the select-hospital list and booking show hospital
-name + area + timing (Open-Close) + address/Maps link + phone when set, compact.
-Confirmation email/WhatsApp Hospital line includes the area. Demo **City Care
-Clinic** has a sample profile filled (Indiranagar, Bengaluru, 9:00 AM - 9:00 PM,
-address, phone, Maps link). Profile columns migrate automatically on existing DBs;
-phone must be 10 digits, email valid, times HH:MM, Maps link must be https.
-`/patient`, `/track`, `/book` need a patient session; `/hospital`, `/reception`,
-`/doctor` and staff POSTs (walk-in, add/edit/remove doctor, queue actions) need a
-hospital session - signed-out visits redirect to the matching login page. Passwords
-are stored only as salted PBKDF2-HMAC hashes; sessions are random tokens (hashed in
-DB) in an HttpOnly, SameSite=Lax cookie (Secure on HTTPS), 30 days. Duplicate
-mobile/email and wrong-password errors are shown clearly. Demo queue still works
-after signup. Note: one browser holds one session at a time (patient or hospital).
+**Patient: no login/signup.** Patient card, hospital QR/link (`/h/<slug>`), demo
+City Care Clinic, a single registered live hospital, or the select-hospital list
+(when many) all go straight to booking: name, mobile, optional email, select
+doctor, patient location. Old `/patient/login` and `/patient/signup` URLs redirect
+to booking; no patient password is shown or required (legacy patient account code
+is unused). `/patient`, `/book` and `/track` work as guest.
+
+**Patient location / distance:** booking has **Allow my location** - browser
+geolocation is requested only on that tap, distance to the hospital is calculated
+in the browser (haversine), and the page shows "You are X km from hospital, travel
+approx Y mins" (~3 mins/km, travel mins still editable). If location is denied,
+unavailable, or the hospital has no coordinates, manual distance chips
+(Near 1-2 / 5 / 10 / 15 km+) and a custom Distance km input are the fallback.
+Distance + travel are stored on the token and shown in the booked card and
+confirmation email/WhatsApp with Hospital, Doctor and leave-home time.
+
+**Hospital login only:** **New hospital? Sign up** with hospital name (required),
+area/city, phone, email, password (required; phone or email is the login, both
+can be given and either logs in), plus optional full address, open time, close
+time and Google Maps link. There is no fee field. Sign-up and Edit hospital
+details also have **Use hospital current location** (geolocation on tap fills
+latitude/longitude) plus manual latitude/longitude fields; coordinates migrate
+automatically (`latitude`/`longitude` columns) and demo City Care Clinic has
+Indiranagar, Bengaluru coordinates. Hospital hub and Reception show **Hospital
+details** with an **Edit hospital details** form (name can change; the patient
+link slug + QR stays the same). Patient pages show hospital name + area + timing
+(Open-Close) + address/Maps link + phone when set, compact. Confirmation
+email/WhatsApp Hospital line includes the area. `/hospital`, `/reception`,
+`/doctor` and staff POSTs (walk-in, add/edit/remove doctor, queue actions, edit
+hospital) need a hospital session - signed-out visits redirect to Hospital Login.
+Passwords are stored only as salted PBKDF2-HMAC hashes; sessions are random tokens
+(hashed in DB) in an HttpOnly, SameSite=Lax cookie (Secure on HTTPS), 30 days.
 
 **Multi-doctor:** patient selects doctor at booking (default list: Dr. Rao - General
 Physician, Dr. Priya - Child Specialist, Dr. Kumar - Skin Specialist, Dr. Sneha - Eye
@@ -47,8 +58,8 @@ the first doctor).
 link from the hospital name, e.g. `/h/sunrise-hospital` (same name again gets
 `-2`, `-3`, ...). Hospital hub and Reception show **Your patient link + QR** with a
 Print QR button - print it in the hospital. Patient scans/opens the link: that
-hospital name (+ area) shows automatically on patient sign-up/login and booking
-pages, context is preserved through sign-up/login, and only that hospital's doctors
+hospital name (+ area) shows automatically on the guest booking page (no patient
+login), and only that hospital's doctors
 and queue show; booking/track with another hospital's doctor is rejected. Patient
 without a link: demo mode auto-shows **City Care Clinic** (demo hospital), live mode
 auto-shows the hospital when exactly one is registered, shows a simple **Select
@@ -113,4 +124,7 @@ fallback if Gmail env vars are not set.
 - WhatsApp is manual free button (staff taps Send). Automatic WhatsApp needs paid API.
 - Vibration works on Android; iPhone uses sound + banner. Patient must tap Enable sound once
   and keep page open for voice alert "Your token is near. Please leave home now."
-- Times are approximate. Distance travel estimate ~3 mins/km, patient can override travel mins.
+- Times are approximate. Distance is straight-line (haversine) from patient
+  location to hospital coordinates, travel estimate ~3 mins/km; patient can
+  choose distance manually or override travel mins. Location needs HTTPS and
+  patient permission; denied permission falls back to manual distance.
