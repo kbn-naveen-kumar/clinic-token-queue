@@ -949,7 +949,7 @@ h1{font-size:18px;line-height:1.15;margin:0;letter-spacing:-.2px}
 .card{background:#fff;border:1px solid #d7f2ec;border-radius:16px;padding:12px;margin:8px 0;
 box-shadow:0 4px 18px rgba(15,80,75,.06)}
 label{font-size:12.5px;font-weight:650;color:#28554f}
-input,select{width:100%;min-height:44px;padding:10px 11px;border:1px solid #bfe8df;border-radius:11px;
+input,select{box-sizing:border-box;width:100%;min-height:44px;padding:10px 11px;border:1px solid #bfe8df;border-radius:11px;
 margin:3px 0 8px;font-size:16px;background:#fbfffe;color:#0f2e2b}
 input:focus,select:focus{outline:2px solid #5eead4;outline-offset:1px;border-color:#14b8a6}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -1066,6 +1066,43 @@ animation:tokenpop .65s cubic-bezier(.2,1.6,.4,1) both,pulsering 2s ease-out .7s
 border-color:#5eead4;box-shadow:0 16px 32px rgba(15,118,110,.18),inset 0 2px 3px #fff}
 @keyframes tokenflip{0%{opacity:0;transform:perspective(700px) rotateX(-38deg) translateY(16px) scale(.96)}
 100%{opacity:1;transform:perspective(700px) rotateX(0) translateY(0) scale(1)}}
+
+/* Quick Book: fewer taps, less scrolling */
+.hospcompact{padding:9px 12px}.hospcompact summary{list-style:none;display:flex;justify-content:space-between;gap:8px;align-items:center;padding:0}
+.hospcompact summary::-webkit-details-marker{display:none}
+.hospcompact .hospname{font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hospcompact .more{font-size:12px;color:#0f766e;font-weight:700;flex:0 0 auto}
+.hospcompact .hospdetails{margin-top:6px}
+.nowcompact{padding:9px 12px}.nowrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nowrow .big{font-size:20px}.nowcompact details{margin-top:2px}
+.nowcompact summary{font-size:12.5px;color:#0f766e;padding:4px 0}
+.quickbook{padding:12px}.quickhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.quickhead h3{font-size:18px;margin:0}.quickhead .small{white-space:nowrap}
+.docchips{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:5px 0 8px}
+.docchips>*,.grid>*{min-width:0}
+.docchip{position:relative;display:block;cursor:pointer}
+.docchip input{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;min-height:0;margin:0}
+.docchip .chipbody{display:block;height:100%;box-sizing:border-box;padding:6px 9px;overflow:hidden;border:1.5px solid #bfe8df;
+border-radius:13px;background:#fbfffe;transition:transform .14s ease,border-color .14s ease,background .14s ease}
+.docchip b{display:block;font-size:13px;color:#0f2e2b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.docchip span{display:block;font-size:11px;color:#3f6f6a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.docchip.selected .chipbody,.docchip:has(input:checked) .chipbody{border-color:#0f766e;background:#ccfbf1;
+box-shadow:0 6px 14px rgba(15,118,110,.16);transform:translateY(-1px)}
+.docchip:active .chipbody{transform:scale(.98)}
+.quickbook .grid input{margin-bottom:5px}.quickbook input{min-height:42px;padding:8px 10px;margin-bottom:6px}.quickbook button{min-height:42px}
+.optdetails{margin:2px 0 6px}.optdetails summary{font-size:13px;color:#0f766e;padding:6px 0}
+.distchips{margin:4px 0 2px}.distchips button{min-height:38px;padding:7px 10px}
+.distchips button.selected{background:#0f766e;color:#fff}
+#location-status{margin:5px 0 2px}
+.stickybook{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom));
+width:min(496px,calc(100% - 24px));z-index:20;display:flex;align-items:center;gap:10px;box-sizing:border-box;
+background:rgba(255,255,255,.96);border:1px solid #99f6e4;border-radius:16px;padding:8px;
+box-shadow:0 14px 32px rgba(15,80,75,.22);backdrop-filter:blur(8px)}
+.stickybook .estimate{flex:1;min-width:0;font-size:12.5px;line-height:1.3;color:#28554f}
+.stickybook .estimate b{display:block;font-size:13.5px;color:#0f2e2b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stickybook button{flex:0 0 auto;min-height:50px;padding:10px 18px;font-size:15px;border-radius:13px}
+.bookspacer{height:82px}
+@media(max-width:360px){.docchips{grid-template-columns:1fr 1fr}.stickybook button{padding:10px 13px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 p{margin:7px 0}"""
@@ -1136,9 +1173,9 @@ function haversineKm(lat1,lon1,lat2,lon2){let r=Math.PI/180;
 function setLocStatus(id,text){let el=document.getElementById(id);if(el)el.textContent=text}
 function allowPatientLocation(hospitalLat,hospitalLng){
   if(hospitalLat===null||hospitalLng===null){
-    setLocStatus('location-status','Hospital location not set. Choose distance manually below.');return}
+    setLocStatus('location-status','Hospital location not set. Near distance selected — change below if needed.');return}
   if(!navigator.geolocation){
-    setLocStatus('location-status','Location not available. Choose distance manually below.');return}
+    setLocStatus('location-status','Location not available. Near distance selected — change below if needed.');return}
   setLocStatus('location-status','Finding your location...');
   navigator.geolocation.getCurrentPosition(function(pos){
     let km=haversineKm(pos.coords.latitude,pos.coords.longitude,hospitalLat,hospitalLng);
@@ -1146,9 +1183,10 @@ function allowPatientLocation(hospitalLat,hospitalLng){
     document.getElementById('distance_km').value=shown;
     let travelInput=document.getElementById('travel_mins');
     if(travelInput&&!travelInput.value)travelInput.value=travel;
-    setLocStatus('location-status','You are '+shown+' km from hospital, travel approx '+travel+' mins');
+    document.querySelectorAll('.distchip').forEach(function(b){b.classList.remove('selected')});
+    setLocStatus('location-status','📍 You are '+shown+' km from hospital, travel approx '+travel+' mins');
   },function(){
-    setLocStatus('location-status','Location not allowed. Choose distance manually below.');
+    setLocStatus('location-status','Location not allowed. Near 1-2 km selected — change below if needed.');
   },{timeout:10000,maximumAge:60000})}
 function useHospitalLocation(){
   if(!navigator.geolocation){
@@ -1164,7 +1202,38 @@ function useHospitalLocation(){
 function setDistance(km){document.getElementById('distance_km').value=km;
   let travelInput=document.getElementById('travel_mins');
   if(travelInput)travelInput.value=Math.max(1,Math.round(km*3));
+  document.querySelectorAll('.distchip').forEach(function(b){
+    b.classList.toggle('selected',parseFloat(b.dataset.km)===km)});
   setLocStatus('location-status','Distance '+km+' km, travel approx '+Math.max(1,Math.round(km*3))+' mins')}
+</script>"""
+
+
+JS_QUICK = """<script>
+// Quick Book: remember patient details on this phone, live token estimate.
+(function(){try{
+var form=document.getElementById('quickbook-form');if(!form)return;
+var KEY='clinicQuickBookV1';
+var nameEl=document.getElementById('qb-name'),phoneEl=document.getElementById('qb-phone'),
+    emailEl=document.getElementById('qb-email'),estEl=document.getElementById('book-estimate');
+var saved={};try{saved=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){}
+if(nameEl&&!nameEl.value&&saved.name)nameEl.value=saved.name;
+if(phoneEl&&!phoneEl.value&&saved.phone)phoneEl.value=saved.phone;
+if(emailEl&&!emailEl.value&&saved.email)emailEl.value=saved.email;
+function chips(){return Array.prototype.slice.call(form.querySelectorAll('.docchip input[name=doctor_id]'))}
+if(saved.doctor_id){chips().forEach(function(r){if(r.value===String(saved.doctor_id))r.checked=true})}
+function save(){try{var sel=form.querySelector('.docchip input[name=doctor_id]:checked');
+  localStorage.setItem(KEY,JSON.stringify({name:nameEl?nameEl.value:'',phone:phoneEl?phoneEl.value:'',
+  email:emailEl?emailEl.value:'',doctor_id:sel?sel.value:''}))}catch(e){}}
+function update(){var sel=form.querySelector('.docchip input[name=doctor_id]:checked');
+  chips().forEach(function(r){r.closest('.docchip').classList.toggle('selected',r.checked)});
+  if(sel&&estEl){estEl.innerHTML='<b>Next token ~'+sel.dataset.next+'</b>'+sel.dataset.doctor+
+    ' · wait ~'+sel.dataset.wait+' mins'}
+  save()}
+chips().forEach(function(r){r.addEventListener('change',update)});
+[nameEl,phoneEl,emailEl].forEach(function(el){if(el)el.addEventListener('input',save)});
+form.addEventListener('submit',save);
+update();
+}catch(e){}})();
 </script>"""
 
 def hospital_location_fields(values=None):
@@ -1329,9 +1398,14 @@ def hospital_banner(hospital):
         address_html = f"<div class='small'>{address}{maps}</div>"
     phone_html = (f"<div class='small'>📞 {html.escape(hospital['phone'])}</div>"
                   if hospital.get("phone") else "")
-    return (f"<div class='card'><div class='small'>Hospital</div>"
-            f"<div class='hospname'>🏥 {html.escape(hospital['hospital_name'])}{area}</div>"
-            f"{timing_html}{address_html}{phone_html}</div>")
+    details = timing_html + address_html + phone_html
+    if details:
+        return (f"<details class='card hospcompact'><summary>"
+                f"<span class='hospname'>🏥 {html.escape(hospital['hospital_name'])}{area}</span>"
+                f"<span class='more'>Details ›</span></summary>"
+                f"<div class='hospdetails'>{details}</div></details>")
+    return (f"<div class='card hospcompact'><div class='hospname'>"
+            f"🏥 {html.escape(hospital['hospital_name'])}{area}</div></div>")
 
 def hospital_profile_card(mode, hospital, msg=""):
     """Profile summary + Edit hospital details (slug/link stays same)."""
@@ -1495,17 +1569,31 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     state = queue_state(conn, mode, doctor_id=doctor["id"], hospital_id=hospital["id"])
     serving = state["serving"]["token"] if state["serving"] else "Not started"
     board = ""
+    doc_chips = ""
+    selected_estimate = ""
     for d in state["doctors"]:
         ds = queue_state(conn, mode, doctor_id=d["id"], hospital_id=hospital["id"])
         now_tok = ds["serving"]["token"] if ds["serving"] else "-"
         board += (f"<div class='docline'><b>{html.escape(doctor_label(d))}</b> · "
                   f"Now token {now_tok} · Waiting {len(ds['waiting'])}</div>")
+        next_token = max([r["token"] for r in ds["rows"]], default=0) + 1
+        ahead = len(ds["waiting"]) + (1 if ds["serving"] else 0)
+        wait_mins = round(ahead * ds["avg"])
+        checked = " checked" if d["id"] == doctor["id"] else ""
+        selected_cls = " selected" if d["id"] == doctor["id"] else ""
+        if d["id"] == doctor["id"]:
+            selected_estimate = (f"<b>Next token ~{next_token}</b>"
+                                 f"{html.escape(d['name'])} · wait ~{wait_mins} mins")
+        specialty = html.escape(d.get("specialty") or "")
+        doc_chips += (
+            f"<label class='docchip{selected_cls}'>"
+            f"<input type='radio' name='doctor_id' value='{d['id']}'{checked} "
+            f"data-next='{next_token}' data-wait='{wait_mins}' "
+            f"data-doctor='{html.escape(d['name'], quote=True)}'>"
+            f"<span class='chipbody'><b>{html.escape(d['name'])}</b>"
+            f"<span>{specialty} · Waiting {len(ds['waiting'])}</span></span></label>")
     slug = html.escape(hospital.get("slug") or "", quote=True)
     body += hospital_banner(hospital)
-    body += (f"<div class='card'><div class='small'><span class='livedot'></span>Now serving / ಈಗಿನ ಟೋಕನ್ · {html.escape(doctor_label(doctor))}</div>"
-            f"<div class='big'>Token <span class='tokennum'>{serving}</span></div>"
-            f"<div class='small'>Waiting: {len(state['waiting'])} · Today total: {state['today_total']} · "
-            f"{'Demo sample queue' if mode=='demo' else 'Live clinic'}</div>{board}</div>")
     if msg:
         body += f"<div class='card {'ok' if 'sent' in msg else 'err'}'>{html.escape(msg)}</div>"
     if booked:
@@ -1521,22 +1609,28 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     opts = doctor_options(state["doctors"], doctor["id"])
     hospital_lat = repr(float(hospital["latitude"])) if hospital.get("latitude") is not None else "null"
     hospital_lng = repr(float(hospital["longitude"])) if hospital.get("longitude") is not None else "null"
-    body += f"""<div class='card'><h3>Book token from home</h3><form method="post" action="/book">
+    body += f"""<div class='card quickbook'><div class='quickhead'><h3>⚡ Quick Book</h3><span class='small'>Book token from home</span></div>
+    <form id="quickbook-form" method="post" action="/book">
     <input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
-    <label>Select doctor</label><select name="doctor_id">{opts}</select>
-    <div class="grid"><div><label>Name</label><input name="name" required value="{html.escape(account['name'], quote=True) if account else ''}"></div>
-    <div><label>Mobile</label><input name="phone" inputmode="tel" required value="{html.escape(account['phone'], quote=True) if account else ''}"></div></div>
-    <label>Email (confirmation mail)</label><input name="email" type="email" placeholder="you@example.com" value="{html.escape(account.get('email') or '', quote=True) if account else ''}">
-    <label>Your location</label>
+    <label>Select doctor</label><div class="docchips">{doc_chips}</div>
+    <div class="grid"><div><label>Name *</label><input id="qb-name" name="name" required autocomplete="name" placeholder="Your name" value="{html.escape(account['name'], quote=True) if account else ''}"></div>
+    <div><label>Mobile *</label><input id="qb-phone" name="phone" inputmode="tel" required autocomplete="tel" placeholder="10 digit mobile" value="{html.escape(account['phone'], quote=True) if account else ''}"></div></div>
+    <label>Email for confirmation</label><input id="qb-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" value="{html.escape(account.get('email') or '', quote=True) if account else ''}">
     <button type="button" class="btn2" style="width:100%" onclick="allowPatientLocation({hospital_lat},{hospital_lng})">📍 Allow my location</button>
-    <p class='small' id='location-status'>Tap to calculate distance from hospital automatically. Or choose distance manually below.</p>
-    <div class="chips"><button type="button" class="btn2" onclick="setDistance(1.5)">Near 1-2 km</button><button type="button" class="btn2" onclick="setDistance(5)">5 km</button><button type="button" class="btn2" onclick="setDistance(10)">10 km</button><button type="button" class="btn2" onclick="setDistance(15)">15 km+</button></div>
-    <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="5" required></div>
-    <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" placeholder="Auto"></div></div>
-    <button style="width:100%">Book Token</button></form>{JS_LOCATION}</div>
-    <div class='card'><h3>Track token</h3><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
+    <p class='small' id='location-status'>One tap — distance auto. Or tap Near below.</p>
+    <div class="chips distchips"><button type="button" class="btn2 distchip selected" data-km="1.5" onclick="setDistance(1.5)">Near 1-2 km</button><button type="button" class="btn2 distchip" data-km="5" onclick="setDistance(5)">5 km</button><button type="button" class="btn2 distchip" data-km="10" onclick="setDistance(10)">10 km</button><button type="button" class="btn2 distchip" data-km="15" onclick="setDistance(15)">15 km+</button></div>
+    <details class="optdetails"><summary>Change distance</summary>
+    <p class='small'>Choose distance manually if location is wrong.</p>
+    <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required></div>
+    <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" value="5" placeholder="Auto"></div></div></details>
+    <div class="stickybook"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit">Book Token ›</button></div>
+    </form>{JS_LOCATION}{JS_QUICK}</div>
+    <div class='card nowcompact'><div class='nowrow'><span class='small'><span class='livedot'></span>Now serving / ಈಗಿನ ಟೋಕನ್</span><span class='big'>Token <span class='tokennum'>{serving}</span></span><span class='small'>{html.escape(doctor_label(doctor))} · Waiting: {len(state['waiting'])} · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
+    <details><summary>All doctors queue</summary>{board}</details></div>
+    <details class='card'><summary>Track token</summary><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
     <label>Select doctor</label><select name="doctor_id">{opts}</select>
-    <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></div>"""
+    <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></details>
+    <div class="bookspacer"></div>"""
     return body
 
 def staff_allowed(environ, mode):

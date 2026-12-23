@@ -23,14 +23,28 @@ button shine/press, and booking-success token card flip/pop. Small pointer-tilt
 JS on role cards runs only for mouse/pen (hover + fine pointer); touch and
 `prefers-reduced-motion` disable animations/tilt. Compact layout unchanged.
 
+**Quick Book (23 Dec 2026):** patient booking is one compact **⚡ Quick Book**
+card first on the page - doctor chips (name + specialty + waiting, tap to
+select, no dropdown), then only Name + Mobile required and a visible
+**Email for confirmation** field (confirmation mail sends automatically to
+that email), one-tap **Allow my location** (distance/travel auto; Near 1-2 km
+chip selected by default if location is not allowed, 5/10/15 km+ chips beside
+it, manual distance/travel hidden under **Change distance**). Name, mobile,
+email and selected doctor are remembered in browser localStorage and prefilled
+next time on the same phone. A sticky bottom bar always shows the estimate
+(Next token ~N, doctor, wait ~M mins, updates on chip tap) with the
+**Book Token** button. Hospital card is one line with expandable Details,
+now-serving is one compact row with **All doctors queue** collapsed, and
+Track token is collapsed - much less scrolling to book.
+
 **Easy role landing page:** `/` shows two compact cards - **Book Token as Patient
 (No login)** and **Hospital Login**. Small Demo / Live clinic toggle on the landing
 page; `?mode=live` is preserved through role links and nav toggles (default demo).
 
 **Patient: no login/signup.** Patient card, hospital QR/link (`/h/<slug>`), demo
 City Care Clinic, a single registered live hospital, or the select-hospital list
-(when many) all go straight to booking: name, mobile, optional email, select
-doctor, patient location. Old `/patient/login` and `/patient/signup` URLs redirect
+(when many) all go straight to Quick Book: doctor chips, name, mobile, visible email for
+confirmation, patient location. Old `/patient/login` and `/patient/signup` URLs redirect
 to booking; no patient password is shown or required (legacy patient account code
 is unused). `/patient`, `/book` and `/track` work as guest.
 
