@@ -16,8 +16,11 @@ others male) and Available/Busy dot, Quick Book name/mobile/email, Allow
 location row. Bottom navigation **Home / My Tokens / Appointments / Profile**
 (active lime): Home = patient dashboard, My Tokens = last booked token saved on
 phone (localStorage) + Track token, Appointments = doctor queue, Profile =
-saved name/mobile/email + hospital info. Sticky Book bar sits above the bottom
-nav; page reserves 196px + safe-area bottom padding so nothing overlaps.
+empty "Book a token first" prompt until a token is booked in this session,
+then that booking's name/mobile/email + hospital info. The Book Token button
+is inside the Quick Book card (not fixed), so it never covers the fields;
+only the bottom nav is fixed and the page reserves 92px + safe-area bottom
+padding so the last card scrolls clear of it.
 Landing/hospital/reception/doctor use the same theme.
 
 **Compact premium interface (23 Dec 2026):** phone-first, max-width 520px, small
@@ -52,13 +55,17 @@ select, no dropdown), then only Name + Mobile required and a visible
 that email), and one big **Allow my location** button only for location
 (live location shows the exact address + distance/travel automatically; there
 are no 1-2/5/10/15 km distance chips - manual distance/travel is only a small
-fallback under **Change distance** if location is denied/unavailable). Name, mobile,
-email and selected doctor are remembered in browser localStorage and prefilled
-next time on the same phone. A fixed bottom Book bar above the bottom navigation (dark, z-index 60) always
-shows the estimate (Next token ~N, doctor, wait ~M mins, updates on chip tap)
-with the **Book Token** button; the page reserves 196px + safe-area bottom
-padding (plus scroll-padding) so the last fields/text scroll fully above the
-bar with nothing hidden behind it. Hospital card is one line with expandable
+fallback under **Change distance** if location is denied/unavailable).
+**See all** beside Select Doctor expands all doctors into a 2-column grid
+(toggle **Show less**); every doctor stays selectable. Name/mobile/email
+always start empty - nothing is remembered or prefilled (any old saved
+details on the phone are cleared on load). Mobile is 10 digits only:
+numeric keypad, maxlength 10, pattern `[6-9][0-9]{9}`, non-digits blocked/
+stripped and a pasted +91 number is trimmed to 10 digits, with an
+"Enter 10 digit mobile number" error otherwise; the server validates the
+same rule. The **Book Token** button with the estimate (Next token ~N,
+doctor, wait ~M mins, updates on chip tap) sits at the end of the Quick
+Book card, never fixed over the fields. Hospital card is one line with expandable
 Details and Track token is collapsed - much less scrolling to book.
 
 **Exact location display (23 Dec 2026):** tapping **Allow my location** shows
@@ -69,7 +76,7 @@ area/full address in big bold text (reverse geocoding in the browser via
 OpenStreetMap Nominatim, no key; coordinates shown if the lookup fails),
 latitude/longitude + GPS accuracy, distance to hospital, travel mins,
 leave-home time, and an **Open in Maps** link to the exact coordinates. The
-sticky Book bar estimate also updates with leave-home time. Privacy: location
+Book bar estimate also updates with leave-home time. Privacy: location
 is requested only on that tap, coordinates go only to OpenStreetMap for the
 address lookup and are never posted to/stored on this server - only distance +
 travel are saved with the token.

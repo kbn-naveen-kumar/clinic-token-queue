@@ -357,8 +357,18 @@ def verify_password(password, stored):
         return False
 
 def _clean_phone(phone):
+    """Strip +91 / 0 prefix and non-digits; return the 10-digit mobile."""
     digits = re.sub(r"\D", "", phone or "")
-    return digits[-10:] if len(digits) >= 10 else digits
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    return digits
+
+MOBILE_RE = re.compile(r"^[6-9][0-9]{9}$")
+
+def _valid_mobile(phone):
+    return bool(MOBILE_RE.match(_clean_phone(phone)))
 
 def _check_password(password):
     if not password or len(password) < 6:
@@ -369,7 +379,7 @@ def create_patient_account(conn, name, phone, email, password):
     email = (email or "").strip().lower()
     if not name:
         raise ValueError("Name is required")
-    if len(phone) != 10:
+    if not MOBILE_RE.match(phone):
         raise ValueError("Enter 10 digit mobile number")
     if email and not EMAIL_RE.match(email):
         raise ValueError("Enter correct email")
@@ -397,7 +407,7 @@ def _hospital_login_id(identifier):
             raise ValueError("Enter correct email or 10 digit mobile number")
         return ident
     phone = _clean_phone(ident)
-    if len(phone) != 10:
+    if not MOBILE_RE.match(phone):
         raise ValueError("Enter correct email or 10 digit mobile number")
     return phone
 
@@ -445,7 +455,7 @@ def _clean_hospital_profile(hospital_name, area="", phone="", email="", address=
     if not hospital_name:
         raise ValueError("Hospital name is required")
     phone = _clean_phone(phone) if (phone or "").strip() else ""
-    if phone and len(phone) != 10:
+    if phone and not MOBILE_RE.match(phone):
         raise ValueError("Enter 10 digit hospital phone number")
     email = (email or "").strip().lower()
     if email and not EMAIL_RE.match(email):
@@ -830,11 +840,11 @@ def send_confirmation_email(p, c, state, opener=None, smtp_factory=None):
     return False, "Automatic mail not connected yet (GMAIL_USER / GMAIL_APP_PASSWORD not set on server)"
 
 def book_patient(conn, mode, name, phone, email="", distance_km=5, travel_mins=None, source="home", doctor_id=None, hospital_id=None):
-    name = (name or "").strip(); phone = re.sub(r"\D", "", phone or "")
+    name = (name or "").strip(); phone = _clean_phone(phone)
     email = (email or "").strip()
     if not name:
         raise ValueError("Name is required")
-    if len(phone) < 10:
+    if not MOBILE_RE.match(phone):
         raise ValueError("Enter 10 digit mobile number")
     if email and not EMAIL_RE.match(email):
         raise ValueError("Enter correct email")
@@ -857,7 +867,7 @@ def book_patient(conn, mode, name, phone, email="", distance_km=5, travel_mins=N
     token = (conn.execute("SELECT COALESCE(MAX(token),0) FROM patients WHERE mode=? AND day=? AND doctor_id=?",
                           (mode, day, doctor["id"])).fetchone()[0] or 0) + 1
     cur = conn.execute("INSERT INTO patients(token,day,mode,name,phone,email,distance_km,travel_mins,source,created,doctor_id,hospital_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-        (token, day, mode, name, phone[-10:], email, distance_km, int(travel_mins), source, now().isoformat(), doctor["id"], hospital_id))
+        (token, day, mode, name, phone, email, distance_km, int(travel_mins), source, now().isoformat(), doctor["id"], hospital_id))
     conn.commit()
     p = dict(conn.execute("""SELECT p.*, d.name AS doctor_name, d.specialty AS doctor_specialty,
                              h.hospital_name AS hospital_name, h.slug AS hospital_slug, h.area AS hospital_area
@@ -1127,18 +1137,13 @@ background:linear-gradient(145deg,#f0fdfa,#ecfeff);box-shadow:0 10px 22px rgba(1
 .exactloc a{color:#0f766e;font-weight:900}
 /* Fixed Book bar sits outside card flow; page reserves its full height +
    bottom margin + safe-area below the last content, so nothing hides behind it */
-html{scroll-padding-bottom:calc(124px + env(safe-area-inset-bottom))}
-body:has(.stickybook) .wrap{padding-bottom:calc(124px + env(safe-area-inset-bottom))}
-.stickybook{position:fixed;left:50%;transform:translateX(-50%);
-bottom:calc(12px + env(safe-area-inset-bottom));margin:0;
-width:min(496px,calc(100% - 24px));z-index:60;display:flex;align-items:center;gap:10px;box-sizing:border-box;
-background:#ffffff;border:1px solid #99f6e4;border-radius:16px;padding:8px;
-box-shadow:0 14px 32px rgba(15,80,75,.28)}
-.stickybook .estimate{flex:1;min-width:0;font-size:12.5px;line-height:1.3;color:#28554f}
-.stickybook .estimate b{display:block;font-size:13.5px;color:#0f2e2b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.stickybook button{flex:0 0 auto;min-height:50px;padding:10px 18px;font-size:15px;border-radius:13px}
-.bookspacer{height:0}
-@media(max-width:360px){.docchips{grid-template-columns:1fr 1fr}.stickybook button{padding:10px 13px}}
+/* Book Token button lives inside the Quick Book card (never fixed),
+   so it can never cover the fields; only the bottom nav is fixed. */
+.bookbar{display:flex;align-items:center;gap:10px;margin-top:10px}
+.bookbar .estimate{flex:1;min-width:0;font-size:12.5px;line-height:1.3}
+.bookbar .estimate b{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bookbar button{flex:0 0 auto;min-height:50px;padding:10px 18px;font-size:15px}
+@media(max-width:360px){.bookbar button{padding:10px 13px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 p{margin:7px 0}
@@ -1219,13 +1224,19 @@ box-shadow:0 14px 28px rgba(0,0,0,.6),inset 0 2px 4px rgba(255,255,255,.15);anim
 .docline .dinfo span{color:var(--mut)}
 .optdetails summary,.nowcompact summary{color:var(--lime)}
 .qr svg{background:#fff;border-radius:12px;padding:4px}
-/* Sticky Book above bottom nav, no overlap */
-html{scroll-padding-bottom:calc(196px + env(safe-area-inset-bottom))}
-body:has(.stickybook) .wrap{padding-bottom:calc(196px + env(safe-area-inset-bottom))}
-body:has(.bottomnav):not(:has(.stickybook)) .wrap{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
-.stickybook{background:#161616;border:1px solid #3a4a12;bottom:calc(76px + env(safe-area-inset-bottom));box-shadow:0 16px 34px rgba(0,0,0,.65)}
-.stickybook .estimate{color:var(--mut)}.stickybook .estimate b{color:#fff}
-.stickybook button{border-radius:999px;padding:10px 20px}
+/* See all doctors: expands the horizontal row into a full grid */
+.seeall{background:none!important;border:0;box-shadow:none!important;color:var(--lime);
+font-size:13px;font-weight:800;padding:8px 2px;min-height:44px;cursor:pointer;white-space:nowrap}
+.docchips.expanded{display:grid;grid-template-columns:1fr 1fr;overflow:visible}
+.docchips.expanded .docchip{flex:none}
+.docchips.expanded .chipbody{min-height:0;height:100%}
+/* In-card Book bar (black/lime) + fixed bottom nav clearance only */
+html{scroll-padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+body:has(.bottomnav) .wrap{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+.bookbar{background:#161616;border:1px solid #3a4a12;border-radius:16px;padding:8px;
+box-shadow:0 12px 26px rgba(0,0,0,.55)}
+.bookbar .estimate{color:var(--mut)}.bookbar .estimate b{color:#fff}
+.bookbar button{border-radius:999px;padding:10px 20px}
 .bottomnav{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:min(520px,100%);z-index:61;
 display:flex;background:rgba(10,10,10,.97);border-top:1px solid #2a2a2a;padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
 .bottomnav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 2px;border-radius:12px;
@@ -1236,6 +1247,13 @@ color:#9a9a9a;text-decoration:none;font-size:11px;font-weight:700}
 .bottomnav a.active{color:var(--lime)}
 .bottomnav a.active .ni{filter:drop-shadow(0 4px 8px rgba(184,241,53,.45));transform:translateY(-1px)}
 section[id],details[id],div[id]{scroll-margin-top:14px}
+/* Prominent Hospital Login, top-right of landing + patient dashboard */
+.headtxt{flex:1;min-width:0}
+.hosp-login-top{margin-left:auto;flex:0 0 auto;min-height:44px;padding:9px 13px;border-radius:999px;
+background:#141a06;color:var(--lime)!important;border:2px solid var(--lime);font-size:13px;font-weight:900;
+white-space:nowrap;box-shadow:0 0 0 3px rgba(184,241,53,.14),0 10px 22px rgba(184,241,53,.18)}
+.hosp-login-top:active{transform:scale(.97)}
+@media(max-width:380px){.hosp-login-top{font-size:12px;padding:8px 10px}h1{font-size:16px}}
 .profilegrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .profilegrid .small b{display:block;color:#fff;font-size:13.5px;overflow-wrap:anywhere}
 """
@@ -1408,32 +1426,46 @@ function setDistance(km){km=parseFloat(km);if(!(km>=0))return;
 
 
 JS_QUICK = """<script>
-// Quick Book: remember patient details on this phone, live token estimate.
+// Quick Book: fields always start empty (no remembered prefill), See all
+// doctors toggle, 10-digit mobile only, live token estimate.
 (function(){try{
+try{localStorage.removeItem('clinicQuickBookV1')}catch(e){}
 var form=document.getElementById('quickbook-form');if(!form)return;
-var KEY='clinicQuickBookV1';
-var nameEl=document.getElementById('qb-name'),phoneEl=document.getElementById('qb-phone'),
-    emailEl=document.getElementById('qb-email');
-var saved={};try{saved=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){}
-if(nameEl&&!nameEl.value&&saved.name)nameEl.value=saved.name;
-if(phoneEl&&!phoneEl.value&&saved.phone)phoneEl.value=saved.phone;
-if(emailEl&&!emailEl.value&&saved.email)emailEl.value=saved.email;
+var phoneEl=document.getElementById('qb-phone');
+function cleanMobile(v){var d=String(v||'').replace(/\\D/g,'');
+  if(d.length>10&&d.slice(0,2)==='91')d=d.slice(2);
+  if(d.length>10&&d.charAt(0)==='0')d=d.slice(1);
+  return d.slice(0,10)}
+function checkMobile(){if(!phoneEl)return;
+  phoneEl.setCustomValidity(/^[6-9][0-9]{9}$/.test(phoneEl.value)?'':
+    'Enter 10 digit mobile number')}
+if(phoneEl){
+  phoneEl.addEventListener('beforeinput',function(e){
+    if(e.data&&e.data.length===1&&/\\D/.test(e.data))e.preventDefault()});
+  phoneEl.addEventListener('paste',function(e){try{
+    var t=(e.clipboardData||window.clipboardData).getData('text');
+    if(t){e.preventDefault();phoneEl.value=cleanMobile(t);checkMobile()}}catch(err){}});
+  phoneEl.addEventListener('input',function(){
+    var c=cleanMobile(phoneEl.value);
+    if(c!==phoneEl.value)phoneEl.value=c;
+    checkMobile()});
+  phoneEl.addEventListener('blur',checkMobile)}
+var seeBtn=document.getElementById('see-all-doctors');
+var chipsBox=document.getElementById('docchips');
+if(seeBtn&&chipsBox){seeBtn.addEventListener('click',function(){
+  var open=chipsBox.classList.toggle('expanded');
+  seeBtn.textContent=open?'Show less \u2039':'See all \u203a';
+  seeBtn.setAttribute('aria-expanded',open?'true':'false')})}
 function chips(){return Array.prototype.slice.call(form.querySelectorAll('.docchip input[name=doctor_id]'))}
-if(saved.doctor_id){chips().forEach(function(r){if(r.value===String(saved.doctor_id))r.checked=true})}
-function save(){try{var sel=form.querySelector('.docchip input[name=doctor_id]:checked');
-  localStorage.setItem(KEY,JSON.stringify({name:nameEl?nameEl.value:'',phone:phoneEl?phoneEl.value:'',
-  email:emailEl?emailEl.value:'',doctor_id:sel?sel.value:''}))}catch(e){}}
 function update(){var sel=form.querySelector('.docchip input[name=doctor_id]:checked');
   chips().forEach(function(r){r.closest('.docchip').classList.toggle('selected',r.checked)});
   var estEl=document.getElementById('book-estimate');
   if(sel&&estEl){var leave='';
-    if(window.clinicTravelMins&&window.leaveHomeText)leave=' · '+window.leaveHomeText(window.clinicTravelMins);
+    if(window.clinicTravelMins&&window.leaveHomeText)leave=' \u00b7 '+window.leaveHomeText(window.clinicTravelMins);
     estEl.innerHTML='<b>Next token ~'+sel.dataset.next+'</b>'+sel.dataset.doctor+
-    ' · wait ~'+sel.dataset.wait+' mins'+leave}
-  save()}
+    ' \u00b7 wait ~'+sel.dataset.wait+' mins'+leave}}
 chips().forEach(function(r){r.addEventListener('change',update)});
-[nameEl,phoneEl,emailEl].forEach(function(el){if(el)el.addEventListener('input',save)});
-form.addEventListener('submit',save);
+form.addEventListener('submit',function(){checkMobile()});
 window.updateBookEstimate=update;
 update();
 }catch(e){}})();
@@ -1467,9 +1499,15 @@ def page(title, body, mode, role="landing", path="/", hospital_slug=None):
         nav = (f'<div class="togglewrap"><div class="modetoggle">'
                f'<a class="btn{" btn2" if mode != "demo" else ""}" href="{path}?mode=demo">Demo</a>'
                f'<a class="btn{" btn2" if mode != "live" else ""}" href="{path}?mode=live">Live clinic</a></div></div>')
+    # Naveen could not find the hospital page: big lime-outline button
+    # top-right on landing + patient dashboard (landing card stays too).
+    hosp_top = ""
+    if role == "patient" or (role == "landing" and path == "/"):
+        hosp_top = (f'<a class="btn hosp-login-top" href="/hospital/login?mode={mode}" '
+                    f'aria-label="Hospital Login">🏥 Hospital Login</a>')
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{CSS}</style></head>
-<body><div class="blobs" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div><div class="wrap"><header><div class="logo">+</div><div><h1>Clinic Token Queue</h1><div class="subtitle">Wait at home, come when your turn</div></div></header>
+<body><div class="blobs" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div><div class="wrap"><header><div class="logo">+</div><div class="headtxt"><h1>Clinic Token Queue</h1><div class="subtitle">Wait at home, come when your turn</div></div>{hosp_top}</header>
 {nav}
 {body}</div></body></html>"""
 
@@ -1782,14 +1820,11 @@ var links=document.querySelectorAll('.bottomnav a');
 function setActive(id){links.forEach(function(a){a.classList.toggle('active',a.dataset.nav===id)})}
 links.forEach(function(a){a.addEventListener('click',function(){setActive(a.dataset.nav)})});
 if(location.hash)setActive(location.hash.slice(1));
+try{localStorage.removeItem('clinicQuickBookV1')}catch(e){}
 var last=null;try{last=JSON.parse(localStorage.getItem('clinicLastToken')||'null')}catch(e){}
 var box=document.getElementById('my-last-token');
 if(box&&last&&last.token){box.innerHTML='<b>Token '+last.token+'</b> · '+(last.doctor||'')+
   (last.hospital?'<br><span class="small">'+last.hospital+'</span>':'')}
-function fillProfile(){try{var saved=JSON.parse(localStorage.getItem('clinicQuickBookV1')||'{}');
-  [['profile-name',saved.name],['profile-phone',saved.phone],['profile-email',saved.email]].forEach(function(pair){
-    var el=document.getElementById(pair[0]);if(el&&pair[1])el.textContent=pair[1]})}catch(e){}}
-document.addEventListener('DOMContentLoaded',fillProfile);fillProfile();
 }catch(e){}})();
 </script>"""
 
@@ -1885,12 +1920,12 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <div class='stat next'><span class='sicon'>→</span><span class='slabel'>Next Token</span><span class='svalue'>~{selected_next}</span><span class='ssub'>Get ready</span></div></div>
     <div class='card quickbook'><form id="quickbook-form" method="post" action="/book">
     <input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
-    <div class='quickhead'><h3>Select Doctor</h3><span class='small'>See all ›</span></div>
-    <label class='sr'>Select doctor</label><div class="docchips">{doc_chips}</div>
+    <div class='quickhead'><h3>Select Doctor</h3><button type="button" class="seeall" id="see-all-doctors" aria-expanded="false" aria-controls="docchips">See all ›</button></div>
+    <label class='sr'>Select doctor</label><div class="docchips" id="docchips">{doc_chips}</div>
     <div class='sectiontitle'>⚡ Quick Book<span class='small'>Book token from home · No login</span></div>
-    <div class="grid"><div><label>Name *</label><input id="qb-name" name="name" required autocomplete="name" placeholder="Your name" value="{html.escape(account['name'], quote=True) if account else ''}"></div>
-    <div><label>Mobile *</label><input id="qb-phone" name="phone" inputmode="tel" required autocomplete="tel" placeholder="10 digit mobile" value="{html.escape(account['phone'], quote=True) if account else ''}"></div></div>
-    <label>Email for confirmation</label><input id="qb-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" value="{html.escape(account.get('email') or '', quote=True) if account else ''}">
+    <div class="grid"><div><label>Name *</label><input id="qb-name" name="name" required autocomplete="off" placeholder="Your name" value=""></div>
+    <div><label>Mobile *</label><input id="qb-phone" name="phone" type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{{9}}" title="Enter 10 digit mobile number" required autocomplete="off" placeholder="10 digit mobile" value=""></div></div>
+    <label>Email for confirmation</label><input id="qb-email" name="email" type="email" autocomplete="off" placeholder="you@example.com" value="">
     <button type="button" class="btn2 locbtn" onclick="allowPatientLocation({hospital_lat},{hospital_lng})">📍 Allow my location</button>
     <p class='small' id='location-status'>One tap — live location will show your exact address + distance automatically.</p>
     <div class="exactloc" id="exact-location" hidden aria-live="polite"><div class="loctitle">📍 Your exact location</div><div class="addr" id="exact-address"></div><div class="area" id="exact-area"></div><div class="coords" id="exact-coords"></div><div class="locmeta"><span id="exact-meta"></span><a id="exact-maps" href="#" target="_blank" rel="noopener">Open in Maps ›</a></div></div>
@@ -1898,6 +1933,7 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <p class='small'>Only if live location is not allowed or wrong, enter distance manually.</p>
     <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required onchange="setDistance(this.value)"></div>
     <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" value="5" placeholder="Auto"></div></div></details>
+    <div class="bookbar"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit">Book Token ›</button></div>
     </form>{JS_LOCATION}{JS_QUICK}</div>
     <div class='sectiontitle' id="appointments">🩺 Doctor queue<span class='small'>Appointments · All doctors</span></div>
     <div class='card queuecard'>{board}</div>
@@ -1906,15 +1942,14 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <details><summary>Track token</summary><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
     <label>Select doctor</label><select name="doctor_id">{opts}</select>
     <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></details></div>
-    <div class='sectiontitle' id="profile">👤 Profile<span class='small'>Saved on this phone</span></div>
+    <div class='sectiontitle' id="profile">👤 Profile<span class='small'>This booking</span></div>
     <div class='card'><div class='profilegrid'>
-    <div class='small'>Name<b id="profile-name">Not saved yet</b></div>
-    <div class='small'>Mobile<b id="profile-phone">Not saved yet</b></div>
-    <div class='small'>Email<b id="profile-email">Not saved yet</b></div>
+    <div class='small'>Name<b id="profile-name">{html.escape(booked[0]['name']) if booked else 'Book a token first'}</b></div>
+    <div class='small'>Mobile<b id="profile-phone">{html.escape(booked[0]['phone']) if booked else 'Book a token first'}</b></div>
+    <div class='small'>Email<b id="profile-email">{html.escape(booked[0].get('email') or 'Not given') if booked else 'Book a token first'}</b></div>
     <div class='small'>Hospital<b>{html.escape(hospital['hospital_name'])}{' · ' + html.escape(hospital['area']) if hospital.get('area') else ''}</b></div>
-    </div><p class='small'>Details fill automatically from Quick Book on this phone. No patient login.</p></div>
-    <div class="stickybook"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit" form="quickbook-form">Book Token ›</button></div>
-    <div class="bookspacer" aria-hidden="true"></div>{bottom_nav(mode, slug)}"""
+    </div><p class='small'>No patient login. Your details show here only after you book a token.</p></div>
+    {bottom_nav(mode, slug)}"""
     return body
 
 def staff_allowed(environ, mode):
