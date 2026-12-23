@@ -1091,9 +1091,18 @@ box-shadow:0 6px 14px rgba(15,118,110,.16);transform:translateY(-1px)}
 .docchip:active .chipbody{transform:scale(.98)}
 .quickbook .grid input{margin-bottom:5px}.quickbook input{min-height:42px;padding:8px 10px;margin-bottom:6px}.quickbook button{min-height:42px}
 .optdetails{margin:2px 0 6px}.optdetails summary{font-size:13px;color:#0f766e;padding:6px 0}
-.distchips{margin:4px 0 2px}.distchips button{min-height:38px;padding:7px 10px}
-.distchips button.selected{background:#0f766e;color:#fff}
+.locbtn{width:100%;min-height:52px!important;font-size:16px;font-weight:800;border-radius:14px}
 #location-status{margin:5px 0 2px}
+.exactloc{display:none;margin:8px 0;padding:12px;border:2px solid #14b8a6;border-radius:16px;
+background:linear-gradient(145deg,#f0fdfa,#ecfeff);box-shadow:0 10px 22px rgba(15,118,110,.18),inset 0 2px 3px #fff}
+.exactloc.show{display:block;animation:tokenpop .45s cubic-bezier(.2,1.5,.4,1) both}
+.exactloc[hidden]{display:none!important}
+.exactloc .loctitle{font-size:15px;font-weight:900;color:#0b5f57}
+.exactloc .addr{font-size:16px;font-weight:800;line-height:1.35;color:#0f2e2b;margin:4px 0 2px;overflow-wrap:anywhere}
+.exactloc .area{font-size:13px;font-weight:700;color:#0f766e;margin:0 0 3px}
+.exactloc .coords{font-size:11.5px;color:#3f6f6a;overflow-wrap:anywhere}
+.exactloc .locmeta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:13px;font-weight:700}
+.exactloc a{color:#0f766e;font-weight:900}
 .stickybook{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom));
 width:min(496px,calc(100% - 24px));z-index:20;display:flex;align-items:center;gap:10px;box-sizing:border-box;
 background:rgba(255,255,255,.96);border:1px solid #99f6e4;border-radius:16px;padding:8px;
@@ -1166,28 +1175,86 @@ setTimeout(()=>location.reload(),60000);
 </script>"""
 
 JS_LOCATION = """<script>
-// Location is requested only when the person taps the button.
+// Location is requested only when the person taps the button. Coordinates are
+// shown on this phone and sent only to OpenStreetMap for the address lookup;
+// they are never posted to / stored on this server (only distance + travel).
 function haversineKm(lat1,lon1,lat2,lon2){let r=Math.PI/180;
   let a=Math.sin((lat2-lat1)*r/2)**2+Math.cos(lat1*r)*Math.cos(lat2*r)*Math.sin((lon2-lon1)*r/2)**2;
   return 6371*2*Math.asin(Math.min(1,Math.sqrt(a)))}
 function setLocStatus(id,text){let el=document.getElementById(id);if(el)el.textContent=text}
+function leaveHomeText(travel){
+  let sel=document.querySelector('.docchip input[name=doctor_id]:checked');
+  let wait=sel?parseFloat(sel.dataset.wait||'0'):0;
+  let leave=new Date(Date.now()+(wait-travel)*60000);
+  if(wait-travel<=0)return 'Leave home now';
+  return 'Leave home by '+leave.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}
+function refreshEstimate(travel){
+  window.clinicTravelMins=travel;
+  if(window.updateBookEstimate)window.updateBookEstimate()}
+function showExactLocation(lat,lng,accuracy,shown,travel){
+  let card=document.getElementById('exact-location');if(!card)return;
+  // Show the card immediately on GPS success, before address lookup finishes.
+  card.hidden=false;card.removeAttribute('hidden');card.classList.add('show');
+  card.style.display='block';
+  let addr=document.getElementById('exact-address');
+  let area=document.getElementById('exact-area');
+  let coords=document.getElementById('exact-coords');
+  let meta=document.getElementById('exact-meta');
+  let maps=document.getElementById('exact-maps');
+  let coordText=lat.toFixed(6)+', '+lng.toFixed(6);
+  if(addr)addr.textContent=coordText;
+  if(area)area.textContent='Finding your address...';
+  if(coords)coords.textContent=coordText+
+    (accuracy?' · accuracy ±'+Math.round(accuracy)+' m':'')+
+    ' · Only distance is saved with your token, not your exact location.';
+  if(meta)meta.textContent=shown+' km from hospital · travel approx '+travel+
+    ' mins · '+leaveHomeText(travel);
+  if(maps){maps.href='https://www.google.com/maps?q='+lat+','+lng;
+    maps.textContent='Open in Maps ›'}
+  try{card.scrollIntoView({behavior:'smooth',block:'nearest'})}catch(e){}
+  // Reverse geocode in the browser (OpenStreetMap Nominatim, no key needed).
+  let url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat='+
+    encodeURIComponent(lat)+'&lon='+encodeURIComponent(lng)+'&zoom=18&addressdetails=1';
+  let done=false;
+  let fail=function(){if(done)return;done=true;
+    if(addr)addr.textContent=coordText;
+    if(area)area.textContent='Address lookup failed — exact coordinates shown above.'};
+  if(!window.fetch){fail();return}
+  let timer=setTimeout(fail,9000);
+  fetch(url,{headers:{'Accept':'application/json'}}).then(function(r){
+    if(!r.ok)throw new Error('geocode');return r.json()}).then(function(d){
+    if(done)return;done=true;clearTimeout(timer);
+    let a=(d&&d.address)||{};
+    let areaText=[a.suburb||a.neighbourhood||a.village||a.city_district||'',
+      a.city||a.town||a.county||'',a.state||'',a.postcode||'']
+      .filter(Boolean).join(', ');
+    if(addr)addr.textContent=(d&&d.display_name)||areaText||coordText;
+    if(area)area.textContent=areaText||'Exact location found';
+  }).catch(function(){clearTimeout(timer);fail()})}
+function openManualDistance(){
+  let d=document.getElementById('manual-distance');if(d)d.open=true}
 function allowPatientLocation(hospitalLat,hospitalLng){
   if(hospitalLat===null||hospitalLng===null){
-    setLocStatus('location-status','Hospital location not set. Near distance selected — change below if needed.');return}
+    openManualDistance();setLocStatus('location-status','Hospital location not set. Enter distance manually below.');return}
   if(!navigator.geolocation){
-    setLocStatus('location-status','Location not available. Near distance selected — change below if needed.');return}
-  setLocStatus('location-status','Finding your location...');
+    openManualDistance();setLocStatus('location-status','Location not available. Enter distance manually below.');return}
+  setLocStatus('location-status','Finding your exact location...');
   navigator.geolocation.getCurrentPosition(function(pos){
-    let km=haversineKm(pos.coords.latitude,pos.coords.longitude,hospitalLat,hospitalLng);
+    let lat=pos.coords.latitude,lng=pos.coords.longitude;
+    let km=haversineKm(lat,lng,hospitalLat,hospitalLng);
     let shown=Math.round(km*10)/10, travel=Math.max(1,Math.round(shown*3));
     document.getElementById('distance_km').value=shown;
     let travelInput=document.getElementById('travel_mins');
-    if(travelInput&&!travelInput.value)travelInput.value=travel;
-    document.querySelectorAll('.distchip').forEach(function(b){b.classList.remove('selected')});
-    setLocStatus('location-status','📍 You are '+shown+' km from hospital, travel approx '+travel+' mins');
+    if(travelInput)travelInput.value=travel;
+    showExactLocation(lat,lng,pos.coords.accuracy,shown,travel);
+    setLocStatus('location-status','📍 Exact location found below. You are '+shown+' km from hospital, travel approx '+travel+' mins');
+    refreshEstimate(travel);
   },function(){
-    setLocStatus('location-status','Location not allowed. Near 1-2 km selected — change below if needed.');
-  },{timeout:10000,maximumAge:60000})}
+    let card=document.getElementById('exact-location');
+    if(card){card.hidden=true;card.classList.remove('show');card.style.display='none'}
+    openManualDistance();
+    setLocStatus('location-status','Location not allowed. Enter distance manually below.');
+  },{timeout:10000,maximumAge:0,enableHighAccuracy:true})}
 function useHospitalLocation(){
   if(!navigator.geolocation){
     setLocStatus('hospital-location-status','Location not available. Enter latitude/longitude manually.');return}
@@ -1199,12 +1266,13 @@ function useHospitalLocation(){
   },function(){
     setLocStatus('hospital-location-status','Location not allowed. Enter latitude/longitude manually.');
   },{timeout:10000,maximumAge:60000})}
-function setDistance(km){document.getElementById('distance_km').value=km;
+function setDistance(km){km=parseFloat(km);if(!(km>=0))return;
+  document.getElementById('distance_km').value=km;
+  let travel=Math.max(1,Math.round(km*3));
   let travelInput=document.getElementById('travel_mins');
-  if(travelInput)travelInput.value=Math.max(1,Math.round(km*3));
-  document.querySelectorAll('.distchip').forEach(function(b){
-    b.classList.toggle('selected',parseFloat(b.dataset.km)===km)});
-  setLocStatus('location-status','Distance '+km+' km, travel approx '+Math.max(1,Math.round(km*3))+' mins')}
+  if(travelInput)travelInput.value=travel;
+  setLocStatus('location-status','Manual distance '+km+' km, travel approx '+travel+' mins');
+  refreshEstimate(travel)}
 </script>"""
 
 
@@ -1226,12 +1294,15 @@ function save(){try{var sel=form.querySelector('.docchip input[name=doctor_id]:c
   email:emailEl?emailEl.value:'',doctor_id:sel?sel.value:''}))}catch(e){}}
 function update(){var sel=form.querySelector('.docchip input[name=doctor_id]:checked');
   chips().forEach(function(r){r.closest('.docchip').classList.toggle('selected',r.checked)});
-  if(sel&&estEl){estEl.innerHTML='<b>Next token ~'+sel.dataset.next+'</b>'+sel.dataset.doctor+
-    ' · wait ~'+sel.dataset.wait+' mins'}
+  if(sel&&estEl){var leave='';
+    if(window.clinicTravelMins&&window.leaveHomeText)leave=' · '+window.leaveHomeText(window.clinicTravelMins);
+    estEl.innerHTML='<b>Next token ~'+sel.dataset.next+'</b>'+sel.dataset.doctor+
+    ' · wait ~'+sel.dataset.wait+' mins'+leave}
   save()}
 chips().forEach(function(r){r.addEventListener('change',update)});
 [nameEl,phoneEl,emailEl].forEach(function(el){if(el)el.addEventListener('input',save)});
 form.addEventListener('submit',save);
+window.updateBookEstimate=update;
 update();
 }catch(e){}})();
 </script>"""
@@ -1616,12 +1687,12 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <div class="grid"><div><label>Name *</label><input id="qb-name" name="name" required autocomplete="name" placeholder="Your name" value="{html.escape(account['name'], quote=True) if account else ''}"></div>
     <div><label>Mobile *</label><input id="qb-phone" name="phone" inputmode="tel" required autocomplete="tel" placeholder="10 digit mobile" value="{html.escape(account['phone'], quote=True) if account else ''}"></div></div>
     <label>Email for confirmation</label><input id="qb-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" value="{html.escape(account.get('email') or '', quote=True) if account else ''}">
-    <button type="button" class="btn2" style="width:100%" onclick="allowPatientLocation({hospital_lat},{hospital_lng})">📍 Allow my location</button>
-    <p class='small' id='location-status'>One tap — distance auto. Or tap Near below.</p>
-    <div class="chips distchips"><button type="button" class="btn2 distchip selected" data-km="1.5" onclick="setDistance(1.5)">Near 1-2 km</button><button type="button" class="btn2 distchip" data-km="5" onclick="setDistance(5)">5 km</button><button type="button" class="btn2 distchip" data-km="10" onclick="setDistance(10)">10 km</button><button type="button" class="btn2 distchip" data-km="15" onclick="setDistance(15)">15 km+</button></div>
-    <details class="optdetails"><summary>Change distance</summary>
-    <p class='small'>Choose distance manually if location is wrong.</p>
-    <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required></div>
+    <button type="button" class="btn2 locbtn" onclick="allowPatientLocation({hospital_lat},{hospital_lng})">📍 Allow my location</button>
+    <p class='small' id='location-status'>One tap — live location will show your exact address + distance automatically.</p>
+    <div class="exactloc" id="exact-location" hidden aria-live="polite"><div class="loctitle">📍 Your exact location</div><div class="addr" id="exact-address"></div><div class="area" id="exact-area"></div><div class="coords" id="exact-coords"></div><div class="locmeta"><span id="exact-meta"></span><a id="exact-maps" href="#" target="_blank" rel="noopener">Open in Maps ›</a></div></div>
+    <details class="optdetails" id="manual-distance"><summary>Change distance</summary>
+    <p class='small'>Only if live location is not allowed or wrong, enter distance manually.</p>
+    <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required onchange="setDistance(this.value)"></div>
     <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" value="5" placeholder="Auto"></div></div></details>
     <div class="stickybook"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit">Book Token ›</button></div>
     </form>{JS_LOCATION}{JS_QUICK}</div>

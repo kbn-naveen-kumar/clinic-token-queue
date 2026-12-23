@@ -27,15 +27,29 @@ JS on role cards runs only for mouse/pen (hover + fine pointer); touch and
 card first on the page - doctor chips (name + specialty + waiting, tap to
 select, no dropdown), then only Name + Mobile required and a visible
 **Email for confirmation** field (confirmation mail sends automatically to
-that email), one-tap **Allow my location** (distance/travel auto; Near 1-2 km
-chip selected by default if location is not allowed, 5/10/15 km+ chips beside
-it, manual distance/travel hidden under **Change distance**). Name, mobile,
+that email), and one big **Allow my location** button only for location
+(live location shows the exact address + distance/travel automatically; there
+are no 1-2/5/10/15 km distance chips - manual distance/travel is only a small
+fallback under **Change distance** if location is denied/unavailable). Name, mobile,
 email and selected doctor are remembered in browser localStorage and prefilled
 next time on the same phone. A sticky bottom bar always shows the estimate
 (Next token ~N, doctor, wait ~M mins, updates on chip tap) with the
 **Book Token** button. Hospital card is one line with expandable Details,
 now-serving is one compact row with **All doctors queue** collapsed, and
 Track token is collapsed - much less scrolling to book.
+
+**Exact location display (23 Dec 2026):** tapping **Allow my location** shows
+"Finding your exact location...", then immediately - on GPS success, before
+the address lookup finishes - a prominent **📍 Your exact location** card
+directly under the button, first with coordinates, then the patient's
+area/full address in big bold text (reverse geocoding in the browser via
+OpenStreetMap Nominatim, no key; coordinates shown if the lookup fails),
+latitude/longitude + GPS accuracy, distance to hospital, travel mins,
+leave-home time, and an **Open in Maps** link to the exact coordinates. The
+sticky Book bar estimate also updates with leave-home time. Privacy: location
+is requested only on that tap, coordinates go only to OpenStreetMap for the
+address lookup and are never posted to/stored on this server - only distance +
+travel are saved with the token.
 
 **Easy role landing page:** `/` shows two compact cards - **Book Token as Patient
 (No login)** and **Hospital Login**. Small Demo / Live clinic toggle on the landing
@@ -52,8 +66,8 @@ is unused). `/patient`, `/book` and `/track` work as guest.
 geolocation is requested only on that tap, distance to the hospital is calculated
 in the browser (haversine), and the page shows "You are X km from hospital, travel
 approx Y mins" (~3 mins/km, travel mins still editable). If location is denied,
-unavailable, or the hospital has no coordinates, manual distance chips
-(Near 1-2 / 5 / 10 / 15 km+) and a custom Distance km input are the fallback.
+unavailable, or the hospital has no coordinates, the small **Change distance**
+manual Distance km input opens as the only fallback (no distance chips).
 Distance + travel are stored on the token and shown in the booked card and
 confirmation email/WhatsApp with Hospital, Doctor and leave-home time.
 
