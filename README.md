@@ -6,6 +6,36 @@ x average consultation time (default 7 mins, learned from completed visits).
 Reception walk-ins/fees/absent-recall, doctor Next/Complete/Absent, WhatsApp manual
 buttons, sound/voice/vibration alert on patient page. Demo queue separate; live starts empty.
 
+**Reports + Cancel Token + Kannada/English (23 Dec 2026):** patient page has a
+**📄 Reports** section (linked from Profile **My Reports** and the
+Appointments/doctor-queue area; bottom navigation stays Home / My Tokens /
+Appointments / Profile). Patient uploads a report photo/PDF with name,
+10-digit mobile, report title and date - max **5 MB**, JPG/PNG/WebP/PDF only
+(file signature checked), stored on the server under a safe random filename
+(`uploads/` folder, or `CLINIC_UPLOADS` env). **Show My Reports** lists only
+that mobile number's reports for that hospital/mode (isolation: another
+mobile, hospital or live/demo mode cannot view/download/delete them), with
+**View / Download / Delete** (delete asks confirm, removes file + record).
+Demo shows sample reports (Blood Test / X-Ray / Prescription, SAMPLE badge)
+when the patient has none. Privacy note shown: reports are for this hospital
+only and shown only when the same mobile number is entered - note this is
+mobile-number access, not OTP/login, so it suits demo/small-clinic use, not
+sensitive records. On Render free tier uploaded files reset on restart/
+redeploy like the database.
+**Cancel Token:** booked patient can cancel from the token pass and from
+**My Tokens** (confirm dialog, English + Kannada); returning patients can use
+the manual Cancel Token form (doctor + token + same mobile). Cancelling a
+waiting token removes it from the queue at once (waiting count/estimates
+update, token number is not reused); cancelling the serving token calls the
+next waiting patient. Done/absent/cancelled tokens cannot be cancelled, and a
+wrong mobile number cannot cancel someone else's token.
+**Language toggle:** **English | ಕನ್ನಡ** buttons on the patient dashboard
+translate the main labels/buttons (Now Serving, Waiting, Next Token, Select
+Doctor, Quick Book, Name/Mobile/Email, Allow my location, Book Token, Doctor
+queue, My Tokens, Appointments, Profile, Reports, Upload/Show Reports, Cancel
+Token, bottom navigation, Available/Busy, token-pass labels) and the choice
+is remembered on the phone (`clinicLang` in localStorage).
+
 **Black + Lime Modern theme + bottom navigation (23 Dec 2026):** full site
 dark black/charcoal cards, lime accent, white text, lime Book button with black
 text, soft 3D kept. Patient dashboard like Naveen's sample: lime logo, hospital

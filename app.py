@@ -13,6 +13,10 @@ from wsgiref.simple_server import make_server
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DB_PATH = os.environ.get("CLINIC_DB", os.path.join(os.path.dirname(__file__), "clinic.db"))
+UPLOAD_DIR = os.environ.get("CLINIC_UPLOADS", os.path.join(os.path.dirname(__file__), "uploads"))
+MAX_REPORT_BYTES = 5 * 1024 * 1024
+REPORT_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".png": "image/png", ".webp": "image/webp"}
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 def now():
@@ -245,6 +249,10 @@ def db():
     conn.execute("""CREATE TABLE IF NOT EXISTS sessions(
         token_hash TEXT PRIMARY KEY, role TEXT, account_id INTEGER,
         created TEXT, expires TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS reports(
+        id INTEGER PRIMARY KEY, mode TEXT, hospital_id INTEGER, name TEXT,
+        phone TEXT, title TEXT, report_date TEXT, stored_name TEXT,
+        original_name TEXT, content_type TEXT, size INTEGER, created TEXT)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS patients(
         id INTEGER PRIMARY KEY, token INTEGER, day TEXT, mode TEXT, name TEXT,
         phone TEXT, email TEXT, distance_km REAL, travel_mins INTEGER,
@@ -369,6 +377,130 @@ MOBILE_RE = re.compile(r"^[6-9][0-9]{9}$")
 
 def _valid_mobile(phone):
     return bool(MOBILE_RE.match(_clean_phone(phone)))
+
+# ---------- Patient reports ----------
+DEMO_SAMPLE_REPORTS = [
+    {"title": "Blood Test Report", "report_date": "2026-12-20", "kind": "PDF"},
+    {"title": "X-Ray Report", "report_date": "2026-12-15", "kind": "Photo"},
+    {"title": "Prescription", "report_date": "2026-12-10", "kind": "Photo"},
+]
+
+def _report_kind(data, ext):
+    """Check file signature so renamed files cannot slip through."""
+    if ext == ".pdf" and data.startswith(b"%PDF"):
+        return True
+    if ext in (".jpg", ".jpeg") and data.startswith(b"\xff\xd8\xff"):
+        return True
+    if ext == ".png" and data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return True
+    if ext == ".webp" and len(data) > 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return True
+    return False
+
+def save_report(conn, mode, hospital_id, name, phone, title, report_date,
+                filename, data):
+    name = (name or "").strip(); title = (title or "").strip()
+    phone = _clean_phone(phone)
+    if not name:
+        raise ValueError("Name is required")
+    if not _valid_mobile(phone):
+        raise ValueError("Enter 10 digit mobile number")
+    if not title:
+        raise ValueError("Report title is required")
+    report_date = (report_date or today_str()).strip()
+    try:
+        parsed = datetime.strptime(report_date, "%Y-%m-%d").date()
+    except ValueError:
+        raise ValueError("Select report date")
+    if parsed > now().date():
+        raise ValueError("Report date cannot be in future")
+    if not data:
+        raise ValueError("Choose report photo or PDF")
+    if len(data) > MAX_REPORT_BYTES:
+        raise ValueError("Report file must be 5 MB or smaller")
+    original = os.path.basename(filename or "")
+    ext = os.path.splitext(original)[1].lower()
+    if ext not in REPORT_TYPES or not _report_kind(data, ext):
+        raise ValueError("Only report photo (JPG/PNG/WebP) or PDF allowed")
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    stored = f"report-{secrets.token_hex(16)}{ext}"
+    path = os.path.join(UPLOAD_DIR, stored)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    try:
+        cur = conn.execute(
+            "INSERT INTO reports(mode,hospital_id,name,phone,title,report_date,"
+            "stored_name,original_name,content_type,size,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (mode, int(hospital_id), name, phone, title[:120], report_date, stored,
+             original[:160], REPORT_TYPES[ext], len(data), now().isoformat()))
+        conn.commit()
+    except Exception:
+        try: os.remove(path)
+        except OSError: pass
+        raise
+    return dict(conn.execute("SELECT * FROM reports WHERE id=?", (cur.lastrowid,)).fetchone())
+
+def list_reports(conn, mode, hospital_id, phone):
+    phone = _clean_phone(phone)
+    if not _valid_mobile(phone):
+        return []
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM reports WHERE mode=? AND hospital_id=? AND phone=? "
+        "ORDER BY report_date DESC, id DESC", (mode, int(hospital_id), phone))]
+
+def get_report(conn, report_id, mode, hospital_id, phone):
+    phone = _clean_phone(phone)
+    if not _valid_mobile(phone):
+        return None
+    row = conn.execute(
+        "SELECT * FROM reports WHERE id=? AND mode=? AND hospital_id=? AND phone=?",
+        (report_id, mode, int(hospital_id), phone)).fetchone()
+    return dict(row) if row else None
+
+def delete_report(conn, report_id, mode, hospital_id, phone):
+    report = get_report(conn, report_id, mode, hospital_id, phone)
+    if not report:
+        raise ValueError("Report not found for this mobile number")
+    conn.execute("DELETE FROM reports WHERE id=?", (report["id"],))
+    conn.commit()
+    try:
+        os.remove(os.path.join(UPLOAD_DIR, os.path.basename(report["stored_name"])))
+    except OSError:
+        pass
+    return report
+
+def parse_multipart(content_type, body):
+    """Small multipart/form-data parser (fields + one file), stdlib only."""
+    m = re.search(r"boundary=([^;]+)", content_type or "")
+    if not m:
+        raise ValueError("Upload form not received")
+    boundary = m.group(1).strip().strip('"').encode()
+    fields, files = {}, {}
+    for part in body.split(b"--" + boundary):
+        if part in (b"", b"--", b"--\r\n", b"\r\n"):
+            continue
+        if part.startswith(b"\r\n"):
+            part = part[2:]
+        if part.endswith(b"\r\n"):
+            part = part[:-2]
+        if part.endswith(b"--"):
+            part = part[:-2].rstrip(b"\r\n")
+        head, sep, data = part.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+        head_text = head.decode("utf-8", "replace")
+        name_m = re.search(r'name="([^"]+)"', head_text)
+        if not name_m:
+            continue
+        name = name_m.group(1)
+        file_m = re.search(r'filename="([^"]*)"', head_text)
+        if file_m is not None:
+            type_m = re.search(r"Content-Type:\s*([^\r\n]+)", head_text, re.I)
+            files[name] = (file_m.group(1),
+                           type_m.group(1).strip() if type_m else "", data)
+        else:
+            fields[name] = data.decode("utf-8", "replace")
+    return fields, files
 
 def _check_password(password):
     if not password or len(password) < 6:
@@ -669,7 +801,7 @@ def queue_state(conn, mode, day=None, doctor_id=None, hospital_id=None):
             "doctor": doctor, "doctors": docs, "hospital": hospital,
             "avg": avg_consult_mins(conn, mode, day, doctor["id"] if doctor else None, hospital_id),
             "today_total": len(rows),
-            "fees_pending": sum(1 for r in rows if r["fee"] == "pending" and r["status"] != "absent")}
+            "fees_pending": sum(1 for r in rows if r["fee"] == "pending" and r["status"] not in ("absent", "cancelled"))}
 
 def calc_for(patient, state, at=None):
     at = at or now()
@@ -945,6 +1077,39 @@ def do_action(conn, mode, action, token=None, doctor_id=None, hospital_id=None):
         elif action == "recall":
             conn.execute("UPDATE patients SET status='waiting' WHERE id=?", (row["id"],))
         conn.commit()
+
+def cancel_patient_token(conn, mode, hospital_id, doctor_id, token, phone):
+    """Patient cancels own token (mobile must match). Queue updates at once:
+    waiting count drops; cancelling the serving token calls the next patient."""
+    phone = _clean_phone(phone)
+    if not _valid_mobile(phone):
+        raise ValueError("Enter 10 digit mobile number")
+    doctor = get_doctor(conn, mode, doctor_id, hospital_id)
+    try:
+        token_no = int(token)
+    except (TypeError, ValueError):
+        raise ValueError("Token not found for this mobile number")
+    row = conn.execute(
+        "SELECT * FROM patients WHERE mode=? AND day=? AND hospital_id=? "
+        "AND doctor_id=? AND token=? AND phone=?",
+        (mode, today_str(), int(hospital_id), doctor["id"], token_no, phone)).fetchone()
+    if not row:
+        raise ValueError("Token not found for this mobile number")
+    if row["status"] not in ("waiting", "serving"):
+        raise ValueError(f"Token {token_no} is {row['status']}, cannot cancel now")
+    was_serving = row["status"] == "serving"
+    conn.execute("UPDATE patients SET status='cancelled', completed=? WHERE id=?",
+                 (now().isoformat(), row["id"]))
+    if was_serving:
+        nxt = conn.execute(
+            "SELECT * FROM patients WHERE mode=? AND day=? AND hospital_id=? "
+            "AND doctor_id=? AND status='waiting' ORDER BY token LIMIT 1",
+            (mode, today_str(), int(hospital_id), doctor["id"])).fetchone()
+        if nxt:
+            conn.execute("UPDATE patients SET status='serving', served_start=? WHERE id=?",
+                         (now().isoformat(), nxt["id"]))
+    conn.commit()
+    return dict(conn.execute("SELECT * FROM patients WHERE id=?", (row["id"],)).fetchone())
 
 CSS = """*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{font-family:system-ui,-apple-system,'Segoe UI',Arial;margin:0;color:#0f2e2b;
@@ -1256,6 +1421,27 @@ white-space:nowrap;box-shadow:0 0 0 3px rgba(184,241,53,.14),0 10px 22px rgba(18
 @media(max-width:380px){.hosp-login-top{font-size:12px;padding:8px 10px}h1{font-size:16px}}
 .profilegrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .profilegrid .small b{display:block;color:#fff;font-size:13.5px;overflow-wrap:anywhere}
+/* Reports (patient) black + lime */
+.reportcard{display:flex;gap:10px;align-items:center;background:#161616;border:1px solid #2a2a2a;
+border-radius:15px;padding:10px;margin:7px 0}
+.reporticon{flex:0 0 44px;width:44px;height:44px;border-radius:13px;display:grid;place-items:center;
+background:#223304;color:var(--lime);font-size:21px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+.reportinfo{flex:1;min-width:0}.reportinfo b{display:block;color:#fff;font-size:14px;overflow-wrap:anywhere}
+.reportinfo span{display:block;color:var(--mut);font-size:12px;margin-top:2px}
+.reportactions{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+.reportactions a,.reportactions button{min-height:38px;padding:7px 12px;font-size:12.5px;border-radius:999px}
+.reportactions form{margin:0}.reportinfo .samplebadge{display:inline-block}.samplebadge{color:#0a0f00;background:var(--lime);border-radius:999px;
+padding:2px 8px;font-size:10.5px;font-weight:900;vertical-align:2px}
+.reportslink{display:flex;align-items:center;gap:10px;margin-top:10px;background:#1a2208;
+border:1px solid #4a6210;border-radius:15px;padding:11px 12px;color:#fff;text-decoration:none}
+.reportslink b{color:var(--lime)}.reportslink .arrow{margin-left:auto;color:var(--lime);font-size:22px}
+input[type=file]{padding:11px;background:#0d0d0d}
+.cancelbtn{background:#1c0d0d!important;color:#fda4af!important;border:1px solid #7f1d2d!important;
+box-shadow:none!important;border-radius:999px;min-height:44px;padding:9px 18px}
+.langtoggle{display:flex;gap:4px;justify-content:flex-end;margin:6px 0}
+.langtoggle button{min-height:40px;padding:7px 16px;border-radius:999px;background:#1c1c1c;
+color:#cfcfcf;border:1px solid #333;box-shadow:none;font-size:13px}
+.langtoggle button.active{background:var(--lime);color:#0a0f00;border-color:var(--lime)}
 """
 
 JS_TILT = """<script>
@@ -1454,7 +1640,7 @@ var seeBtn=document.getElementById('see-all-doctors');
 var chipsBox=document.getElementById('docchips');
 if(seeBtn&&chipsBox){seeBtn.addEventListener('click',function(){
   var open=chipsBox.classList.toggle('expanded');
-  seeBtn.textContent=open?'Show less \u2039':'See all \u203a';
+  seeBtn.textContent=window.clinicLang==='kn'?(open?CLINIC_KN.showLess:CLINIC_KN.seeAll):(open?'Show less \u2039':'See all \u203a');
   seeBtn.setAttribute('aria-expanded',open?'true':'false')})}
 function chips(){return Array.prototype.slice.call(form.querySelectorAll('.docchip input[name=doctor_id]'))}
 function update(){var sel=form.querySelector('.docchip input[name=doctor_id]:checked');
@@ -1840,11 +2026,126 @@ def bottom_nav(mode, hospital_slug="", active="home", on_patient=True):
     out = "<nav class='bottomnav' aria-label='Main'>"
     for key, icon, label, url in items:
         cls = " class='active'" if key == active else ""
-        out += f"<a{cls} data-nav='{key}' href='{url}'><span class='ni'>{icon}</span>{label}</a>"
+        out += f"<a{cls} data-nav='{key}' href='{url}'><span class='ni'>{icon}</span><span data-i18n='{key}'>{label}</span></a>"
     return out + "</nav>" + JS_BOTTOMNAV
 
+
+JS_REPORTS = """<script>
+(function(){try{
+var f=document.getElementById('report-file'),st=document.getElementById('report-file-status');
+if(f&&st)f.addEventListener('change',function(){
+  if(!f.files||!f.files.length){st.textContent='';return}
+  var file=f.files[0],mb=file.size/1048576;
+  st.textContent=file.name+' · '+mb.toFixed(2)+' MB'+(file.size>5*1048576?' · Too big, max 5 MB':'');
+  st.style.color=file.size>5*1048576?'#fda4af':''});
+}catch(e){}})();
+</script>"""
+
+
+JS_LANG = """<script>
+// Kannada / English toggle (patient side). Choice remembered on this phone.
+var CLINIC_KN={home:'ಮುಖಪುಟ','my-tokens':'ನನ್ನ ಟೋಕನ್',appointments:'ಅಪಾಯಿಂಟ್ಮೆಂಟ್',profile:'ಪ್ರೊಫೈಲ್',
+nowServing:'ಈಗಿನ ಟೋಕನ್',live:'ಲೈವ್',waiting:'ಕಾಯುತ್ತಿರುವವರು',personQueue:'ಸರದಿಯಲ್ಲಿ ಇದ್ದಾರೆ',
+nextToken:'ಮುಂದಿನ ಟೋಕನ್',getReady:'ಸಿದ್ಧರಾಗಿ',selectDoctor:'ವೈದ್ಯರನ್ನು ಆಯ್ಕೆಮಾಡಿ',seeAll:'ಎಲ್ಲಾ ನೋಡಿ ›',
+showLess:'ಕಡಿಮೆ ತೋರಿಸಿ ‹',quickBook:'⚡ ಬೇಗ ಬುಕ್ ಮಾಡಿ',bookHome:'ಮನೆಯಿಂದ ಟೋಕನ್ ಬುಕ್ ಮಾಡಿ · ಲಾಗಿನ್ ಇಲ್ಲ',
+name:'ಹೆಸರು *',mobile:'ಮೊಬೈಲ್ *',email:'ದೃಢೀಕರಣಕ್ಕಾಗಿ ಇಮೇಲ್',allowLoc:'📍 ನನ್ನ ಸ್ಥಳ ಅನುಮತಿಸಿ',
+bookToken:'ಟೋಕನ್ ಬುಕ್ ಮಾಡಿ ›',doctorQueue:'🩺 ವೈದ್ಯರ ಸರದಿ',allDoctors:'ಅಪಾಯಿಂಟ್ಮೆಂಟ್ · ಎಲ್ಲಾ ವೈದ್ಯರು',
+reports:'📄 ವರದಿಗಳು',myReports:'ನನ್ನ ವರದಿಗಳು',uploadReport:'ವರದಿ ಅಪ್ಲೋಡ್ ಮಾಡಿ ›',
+showReports:'ನನ್ನ ವರದಿಗಳು ತೋರಿಸಿ',reportTitle:'ವರದಿಯ ಶೀರ್ಷಿಕೆ *',reportDate:'ವರದಿಯ ದಿನಾಂಕ',
+reportFile:'ವರದಿ ಫೋಟೋ / PDF *',myMobile:'ನನ್ನ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ',yourBooked:'ನಿಮ್ಮ ಬುಕ್ ಮಾಡಿದ ಟೋಕನ್',
+trackToken:'ಟೋಕನ್ ಟ್ರ್ಯಾಕ್ ಮಾಡಿ',thisBooking:'ಈ ಬುಕಿಂಗ್',available:'ಲಭ್ಯವಿದೆ',busy:'ಬ್ಯುಸಿ',
+yourToken:'ನಿಮ್ಮ ಟೋಕನ್',hospital:'ಆಸ್ಪತ್ರೆ:',doctor:'ವೈದ್ಯರು:',ahead:'ನಿಮಗಿಂತ ಮುಂದೆ ರೋಗಿಗಳು:',
+approxTurn:'ಅಂದಾಜು ನಿಮ್ಮ ಸರದಿ:',leaveHome:'ದಯವಿಟ್ಟು ಮನೆಯಿಂದ ಹೊರಡಿ:',cancelToken:'ಟೋಕನ್ ರದ್ದುಮಾಡಿ',
+enableSound:'ಶಬ್ದ ಆನ್ ಮಾಡಿ',testSound:'ಶಬ್ದ ಪರೀಕ್ಷಿಸಿ',mute:'ಮ್ಯೂಟ್',distance:'ದೂರ:',
+comeNow:'ದಯವಿಟ್ಟು ಈಗ ಬನ್ನಿ'};
+function setClinicLang(lang){
+  window.clinicLang=(lang==='kn')?'kn':'en';
+  try{localStorage.setItem('clinicLang',window.clinicLang)}catch(e){}
+  document.documentElement.lang=window.clinicLang==='kn'?'kn':'en';
+  document.querySelectorAll('[data-i18n]').forEach(function(el){
+    if(!el.dataset.enText)el.dataset.enText=el.textContent;
+    var k=el.getAttribute('data-i18n');
+    el.textContent=window.clinicLang==='kn'?(CLINIC_KN[k]||el.dataset.enText):el.dataset.enText});
+  document.querySelectorAll('[data-i18n-ph]').forEach(function(el){
+    if(!el.dataset.enPh)el.dataset.enPh=el.getAttribute('placeholder')||'';
+    var k=el.getAttribute('data-i18n-ph');
+    el.setAttribute('placeholder',window.clinicLang==='kn'?(CLINIC_KN[k]||el.dataset.enPh):el.dataset.enPh)});
+  var en=document.getElementById('lang-en'),kn=document.getElementById('lang-kn');
+  if(en)en.classList.toggle('active',window.clinicLang==='en');
+  if(kn)kn.classList.toggle('active',window.clinicLang==='kn');
+  var see=document.getElementById('see-all-doctors'),box=document.getElementById('docchips');
+  if(see&&box){var open=box.classList.contains('expanded');
+    see.textContent=window.clinicLang==='kn'?(open?CLINIC_KN.showLess:CLINIC_KN.seeAll):(open?'Show less \u2039':'See all \u203a')}}
+(function(){var saved='en';try{saved=localStorage.getItem('clinicLang')||'en'}catch(e){}
+  setClinicLang(saved)})();
+</script>"""
+
+def cancel_form(mode, slug, doctor_id, token, phone):
+    return (f"<form method='post' action='/cancel_token' style='display:inline' "
+            f"onsubmit=\"return confirm('Cancel this token? / ಈ ಟೋಕನ್ ರದ್ದುಮಾಡಬೇಕೆ?')\">"
+            f"<input type='hidden' name='mode' value='{mode}'>"
+            f"<input type='hidden' name='hospital' value='{slug}'>"
+            f"<input type='hidden' name='doctor_id' value='{doctor_id}'>"
+            f"<input type='hidden' name='token' value='{token}'>"
+            f"<input type='hidden' name='phone' value='{html.escape(str(phone), quote=True)}'>"
+            f"<button type='submit' class='cancelbtn' data-i18n='cancelToken'>Cancel Token</button></form>")
+
+def reports_section(conn, mode, hospital, slug, reports_phone="", reports_msg="",
+                    booked_phone=""):
+    """Patient Reports: upload photo/PDF, list by mobile, view/download/delete."""
+    phone = _clean_phone(reports_phone or booked_phone)
+    reports = list_reports(conn, mode, hospital["id"], phone) if _valid_mobile(phone) else []
+    msg_html = ""
+    if reports_msg:
+        cls = "ok" if reports_msg.startswith(("Report saved", "Report deleted")) else "err"
+        msg_html = f"<p class='{cls}'>{html.escape(reports_msg)}</p>"
+    cards = ""
+    for r in reports:
+        icon = "📄" if r["content_type"] == "application/pdf" else "🖼"
+        size_kb = max(1, round((r["size"] or 0) / 1024))
+        base_q = (f"id={r['id']}&phone={html.escape(phone, quote=True)}"
+                  f"&mode={mode}&hospital={slug}")
+        cards += f"""<div class='reportcard'><div class='reporticon'>{icon}</div>
+        <div class='reportinfo'><b>{html.escape(r['title'])}</b>
+        <span>{html.escape(r['report_date'])} · {html.escape(r['name'])} · {size_kb} KB</span>
+        <div class='reportactions'><a class='btn' target='_blank' rel='noopener' href='/reports/file?{base_q}'>View</a>
+        <a class='btn btn2' href='/reports/file?{base_q}&download=1'>Download</a>
+        <form method='post' action='/reports/delete' onsubmit="return confirm('Delete this report?')">
+        <input type='hidden' name='mode' value='{mode}'><input type='hidden' name='hospital' value='{slug}'>
+        <input type='hidden' name='id' value='{r['id']}'><input type='hidden' name='phone' value='{html.escape(phone, quote=True)}'>
+        <button type='submit' class='btn2'>Delete</button></form></div></div></div>"""
+    if not reports:
+        if _valid_mobile(phone):
+            cards += "<p class='small'>No reports saved for this mobile number yet. Upload your first report above.</p>"
+        if mode == "demo":
+            cards += "<p class='small'><b>Sample reports</b> — demo only, upload yours to see your own list.</p>"
+            for r in DEMO_SAMPLE_REPORTS:
+                icon = "📄" if r["kind"] == "PDF" else "🖼"
+                cards += f"""<div class='reportcard'><div class='reporticon'>{icon}</div>
+                <div class='reportinfo'><b>{html.escape(r['title'])} <span class='samplebadge'>SAMPLE</span></b>
+                <span>{html.escape(r['report_date'])} · {r['kind']} report</span></div></div>"""
+    find_phone = html.escape(phone if _valid_mobile(phone) else "", quote=True)
+    return f"""<div class='sectiontitle' id="reports"><span data-i18n='reports'>📄 Reports</span><span class='small'>Photo / PDF · Max 5 MB</span></div>
+    <div class='card'>{msg_html}
+    <form method='post' action='/reports/upload' enctype='multipart/form-data'>
+    <input type='hidden' name='mode' value='{mode}'><input type='hidden' name='hospital' value='{slug}'>
+    <div class='grid'><div><label data-i18n='name'>Name *</label><input name='name' required autocomplete='off' placeholder='Your name'></div>
+    <div><label data-i18n='mobile'>Mobile *</label><input name='phone' type='tel' inputmode='numeric' maxlength='10' pattern='[6-9][0-9]{{9}}' title='Enter 10 digit mobile number' required autocomplete='off' placeholder='10 digit mobile'></div></div>
+    <div class='grid'><div><label data-i18n='reportTitle'>Report title *</label><input name='title' required maxlength='120' placeholder='Blood Test Report'></div>
+    <div><label data-i18n='reportDate'>Report date</label><input name='report_date' type='date' max='{today_str()}' value='{today_str()}'></div></div>
+    <label data-i18n='reportFile'>Report photo / PDF *</label><input id='report-file' name='report_file' type='file' required accept='.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*'>
+    <p class='small' id='report-file-status'></p>
+    <button type='submit' style='width:100%' data-i18n='uploadReport'>Upload Report ›</button></form>
+    <p class='small'>🔒 Privacy: reports are saved for this hospital only and shown only when the same 10 digit mobile number is entered. Do not share your mobile OTP or report link with others.</p>
+    <form method='get' action='/patient#reports'><input type='hidden' name='mode' value='{mode}'>
+    <input type='hidden' name='hospital' value='{slug}'>
+    <div class='grid'><div><label data-i18n='myMobile'>My mobile number</label><input name='reports_phone' type='tel' inputmode='numeric' maxlength='10' pattern='[6-9][0-9]{{9}}' title='Enter 10 digit mobile number' placeholder='10 digit mobile' value='{find_phone}'></div>
+    <div><label>&nbsp;</label><button type='submit' class='btn2' style='width:100%' data-i18n='showReports'>Show My Reports</button></div></div></form>
+    {cards}</div>{JS_REPORTS}"""
+
 def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
-                 hospital=None, hospitals=None, needs_select=False):
+                 hospital=None, hospitals=None, needs_select=False,
+                 reports_phone="", reports_msg="", clear_last_token=False):
     body = account_banner(mode, f"Hello {account['name']}") if account else ""
     if needs_select:
         body += "<div class='card'><h3>Select hospital</h3>"
@@ -1893,63 +2194,75 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
             f"data-doctor='{html.escape(d['name'], quote=True)}'>"
             f"<span class='chipbody'>{doctor_avatar_svg(d['name'])}<b>{html.escape(d['name'])}</b>"
             f"<span>{specialty}</span>"
-            f"<span class='avail{' busy' if busy else ''}'><i></i>{'Busy' if busy else 'Available'}</span></span></label>")
+            f"<span class='avail{' busy' if busy else ''}'><i></i><span data-i18n='{'busy' if busy else 'available'}'>{'Busy' if busy else 'Available'}</span></span></span></label>")
     slug = html.escape(hospital.get("slug") or "", quote=True)
     body += hospital_banner(hospital)
     if msg:
-        body += f"<div class='card {'ok' if 'sent' in msg else 'err'}'>{html.escape(msg)}</div>"
+        body += f"<div class='card {'ok' if any(w in msg for w in ('sent','cancelled','booked')) else 'err'}'>{html.escape(msg)}</div>"
     if booked:
         p, c = booked
-        body += f"""<div class='card' id='tokenpass'><div class='small'><span class='livedot'></span>Your token / ನಿಮ್ಮ ಟೋಕನ್</div><div class='big'><span class='tokennum'>{p['token']}</span></div>
-        <div><b>Hospital:</b> {html.escape(hospital_label({'hospital_name': p.get('hospital_name') or hospital['hospital_name'], 'area': p.get('hospital_area') or hospital.get('area')}))}<br><b>Doctor:</b> {html.escape(doctor_label(p))}<br><b>Patients ahead:</b> {c['ahead']}<br><b>Approx your turn:</b> {fmt_time(c['turn'])}<br>
-        <b>Distance:</b> {p['distance_km']:g} km · <b>Travel approx:</b> {p['travel_mins']} mins<br>
-        <b>Please leave home by:</b> {fmt_time(c['leave'])}</div>
-        {'<div class="alert card" id="comenow"><b>Please come now / ಈಗ ಬನ್ನಿ</b></div>' if c['come_now'] else ''}
+        body += f"""<div class='card' id='tokenpass'><div class='small'><span class='livedot'></span><span data-i18n='yourToken'>Your token</span> / ನಿಮ್ಮ ಟೋಕನ್</div><div class='big'><span class='tokennum'>{p['token']}</span></div>
+        <div><b data-i18n='hospital'>Hospital:</b> {html.escape(hospital_label({'hospital_name': p.get('hospital_name') or hospital['hospital_name'], 'area': p.get('hospital_area') or hospital.get('area')}))}<br><b data-i18n='doctor'>Doctor:</b> {html.escape(doctor_label(p))}<br><b data-i18n='ahead'>Patients ahead:</b> {c['ahead']}<br><b data-i18n='approxTurn'>Approx your turn:</b> {fmt_time(c['turn'])}<br>
+        <b data-i18n='distance'>Distance:</b> {p['distance_km']:g} km · <b>Travel approx:</b> {p['travel_mins']} mins<br>
+        <b data-i18n='leaveHome'>Please leave home by:</b> {fmt_time(c['leave'])}</div>
+        {'<div class="alert card" id="comenow"><b><span data-i18n=\"comeNow\">Please come now</span> / ಈಗ ಬನ್ನಿ</b></div>' if c['come_now'] else ''}
         <p class='small' id='soundstate'>Sound off</p>
-        <button onclick='enableSound()'>Enable sound</button> <button class='btn2' onclick='testSound()'>Test sound</button> <button class='btn2' onclick='muteSound()'>Mute</button>
-        <p class='small'>Vibration works on Android; iPhone uses sound + banner.</p></div>{JS_ALERT}<script>try{{localStorage.setItem('clinicLastToken',JSON.stringify({{token:{p['token']},doctor:{json.dumps(doctor_label(p))},hospital:{json.dumps(hospital['hospital_name'])}}}))}}catch(e){{}}</script>"""
+        <button onclick='enableSound()' data-i18n='enableSound'>Enable sound</button> <button class='btn2' onclick='testSound()' data-i18n='testSound'>Test sound</button> <button class='btn2' onclick='muteSound()' data-i18n='mute'>Mute</button>
+        <p class='small'>Vibration works on Android; iPhone uses sound + banner.</p>
+        {cancel_form(mode, slug, p['doctor_id'], p['token'], p['phone']) if p['status'] in ('waiting','serving') else "<p class='err'>Token " + html.escape(str(p['status'])) + "</p>"}</div>{JS_ALERT}<script>try{{localStorage.setItem('clinicLastToken',JSON.stringify({{token:{p['token']},doctor:{json.dumps(doctor_label(p))},hospital:{json.dumps(hospital['hospital_name'])}}}))}}catch(e){{}}</script>"""
     opts = doctor_options(state["doctors"], doctor["id"])
     hospital_lat = repr(float(hospital["latitude"])) if hospital.get("latitude") is not None else "null"
     hospital_lng = repr(float(hospital["longitude"])) if hospital.get("longitude") is not None else "null"
-    body += f"""<div id="home"></div><div class='stat now nowcard'><div class='nowlabel'>NOW SERVING <span class='livepill'><span class='livedot'></span>LIVE</span><span class='small'>Live queue · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
+    body += f"""<div class='langtoggle' role='group' aria-label='Language'><button type='button' id='lang-en' onclick="setClinicLang('en')">English</button><button type='button' id='lang-kn' onclick="setClinicLang('kn')">ಕನ್ನಡ</button></div><div id="home"></div><div class='stat now nowcard'><div class='nowlabel'><span data-i18n='nowServing'>NOW SERVING</span> <span class='livepill'><span class='livedot'></span>LIVE</span><span class='small'>Live queue · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
     <div class='nowmain'><div><div class='nowtoken'>Token <span class='tokennum'>{serving}</span></div>
     <div class='small'>{html.escape(doctor_label(doctor))} · Consultation · ಈಗಿನ ಟೋಕನ್</div>
     <span class='timepill'>🕘 {fmt_time(now())}</span></div>
     <div class='tokencircle' aria-hidden='true'><b>{serving if str(serving).isdigit() else '–'}</b><span>🎟</span></div></div></div>
-    <div class='stats duo'><div class='stat wait'><span class='sicon'>👥</span><span class='slabel'>Waiting</span><span class='svalue'>{len(state['waiting'])}</span><span class='ssub'>person in queue</span></div>
-    <div class='stat next'><span class='sicon'>→</span><span class='slabel'>Next Token</span><span class='svalue'>~{selected_next}</span><span class='ssub'>Get ready</span></div></div>
+    <div class='stats duo'><div class='stat wait'><span class='sicon'>👥</span><span class='slabel' data-i18n='waiting'>Waiting</span><span class='svalue'>{len(state['waiting'])}</span><span class='ssub' data-i18n='personQueue'>person in queue</span></div>
+    <div class='stat next'><span class='sicon'>→</span><span class='slabel' data-i18n='nextToken'>Next Token</span><span class='svalue'>~{selected_next}</span><span class='ssub' data-i18n='getReady'>Get ready</span></div></div>
     <div class='card quickbook'><form id="quickbook-form" method="post" action="/book">
     <input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
-    <div class='quickhead'><h3>Select Doctor</h3><button type="button" class="seeall" id="see-all-doctors" aria-expanded="false" aria-controls="docchips">See all ›</button></div>
+    <div class='quickhead'><h3 data-i18n='selectDoctor'>Select Doctor</h3><button type="button" class="seeall" id="see-all-doctors" aria-expanded="false" aria-controls="docchips" data-i18n="seeAll">See all ›</button></div>
     <label class='sr'>Select doctor</label><div class="docchips" id="docchips">{doc_chips}</div>
-    <div class='sectiontitle'>⚡ Quick Book<span class='small'>Book token from home · No login</span></div>
-    <div class="grid"><div><label>Name *</label><input id="qb-name" name="name" required autocomplete="off" placeholder="Your name" value=""></div>
-    <div><label>Mobile *</label><input id="qb-phone" name="phone" type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{{9}}" title="Enter 10 digit mobile number" required autocomplete="off" placeholder="10 digit mobile" value=""></div></div>
-    <label>Email for confirmation</label><input id="qb-email" name="email" type="email" autocomplete="off" placeholder="you@example.com" value="">
-    <button type="button" class="btn2 locbtn" onclick="allowPatientLocation({hospital_lat},{hospital_lng})">📍 Allow my location</button>
+    <div class='sectiontitle'><span data-i18n='quickBook'>⚡ Quick Book</span><span class='small' data-i18n='bookHome'>Book token from home · No login</span></div>
+    <div class="grid"><div><label data-i18n='name'>Name *</label><input id="qb-name" name="name" required autocomplete="off" placeholder="Your name" value=""></div>
+    <div><label data-i18n='mobile'>Mobile *</label><input id="qb-phone" name="phone" type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{{9}}" title="Enter 10 digit mobile number" required autocomplete="off" placeholder="10 digit mobile" value=""></div></div>
+    <label data-i18n='email'>Email for confirmation</label><input id="qb-email" name="email" type="email" autocomplete="off" placeholder="you@example.com" value="">
+    <button type="button" class="btn2 locbtn" onclick="allowPatientLocation({hospital_lat},{hospital_lng})" data-i18n='allowLoc'>📍 Allow my location</button>
     <p class='small' id='location-status'>One tap — live location will show your exact address + distance automatically.</p>
     <div class="exactloc" id="exact-location" hidden aria-live="polite"><div class="loctitle">📍 Your exact location</div><div class="addr" id="exact-address"></div><div class="area" id="exact-area"></div><div class="coords" id="exact-coords"></div><div class="locmeta"><span id="exact-meta"></span><a id="exact-maps" href="#" target="_blank" rel="noopener">Open in Maps ›</a></div></div>
     <details class="optdetails" id="manual-distance"><summary>Change distance</summary>
     <p class='small'>Only if live location is not allowed or wrong, enter distance manually.</p>
     <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required onchange="setDistance(this.value)"></div>
     <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" value="5" placeholder="Auto"></div></div></details>
-    <div class="bookbar"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit">Book Token ›</button></div>
+    <div class="bookbar"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit" data-i18n='bookToken'>Book Token ›</button></div>
     </form>{JS_LOCATION}{JS_QUICK}</div>
-    <div class='sectiontitle' id="appointments">🩺 Doctor queue<span class='small'>Appointments · All doctors</span></div>
-    <div class='card queuecard'>{board}</div>
-    <div class='sectiontitle' id="my-tokens">🎟 My Tokens<span class='small'>Your booked token</span></div>
-    <div class='card'><div id="my-last-token" class='small'>No token booked on this phone yet. Book above, your token will show here.</div>
-    <details><summary>Track token</summary><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
+    <div class='sectiontitle' id="appointments"><span data-i18n='doctorQueue'>🩺 Doctor queue</span><span class='small' data-i18n='allDoctors'>Appointments · All doctors</span></div>
+    <div class='card queuecard'>{board}
+    <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='reports'>Reports</b><br><span class='small'>Upload blood test, X-ray, prescription photo/PDF</span></span><span class='arrow'>›</span></a></div>
+    <div class='sectiontitle' id="my-tokens"><span data-i18n='my-tokens'>🎟 My Tokens</span><span class='small' data-i18n='yourBooked'>Your booked token</span></div>
+    <div class='card'>{'<div><b>Token ' + str(booked[0]['token']) + '</b> · ' + html.escape(doctor_label(booked[0])) + ' · ' + html.escape(booked[0]['status']) + '</div><p>' + (cancel_form(mode, slug, booked[0]['doctor_id'], booked[0]['token'], booked[0]['phone']) if booked[0]['status'] in ('waiting','serving') else '') + '</p>' if booked else '<div id="my-last-token" class=\'small\'>No token booked on this phone yet. Book above, your token will show here.</div>'}
+    <details><summary data-i18n='trackToken'>Track token</summary><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
     <label>Select doctor</label><select name="doctor_id">{opts}</select>
-    <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></details></div>
-    <div class='sectiontitle' id="profile">👤 Profile<span class='small'>This booking</span></div>
+    <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></details>
+    <details><summary data-i18n='cancelToken'>Cancel Token</summary>
+    <form method="post" action="/cancel_token" onsubmit="return confirm('Cancel this token? / ಈ ಟೋಕನ್ ರದ್ದುಮಾಡಬೇಕೆ?')">
+    <input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
+    <label data-i18n='selectDoctor'>Select Doctor</label><select name="doctor_id">{opts}</select>
+    <div class="grid"><input name="token" type="number" required placeholder="Token number">
+    <input name="phone" type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{{9}}" required placeholder="10 digit mobile"></div>
+    <button type="submit" class="cancelbtn" data-i18n='cancelToken'>Cancel Token</button></form></details>
+    {'<script>try{localStorage.removeItem(\'clinicLastToken\')}catch(e){}</script>' if clear_last_token else ''}</div>
+    <div class='sectiontitle' id="profile"><span data-i18n='profile'>👤 Profile</span><span class='small' data-i18n='thisBooking'>This booking</span></div>
     <div class='card'><div class='profilegrid'>
     <div class='small'>Name<b id="profile-name">{html.escape(booked[0]['name']) if booked else 'Book a token first'}</b></div>
     <div class='small'>Mobile<b id="profile-phone">{html.escape(booked[0]['phone']) if booked else 'Book a token first'}</b></div>
     <div class='small'>Email<b id="profile-email">{html.escape(booked[0].get('email') or 'Not given') if booked else 'Book a token first'}</b></div>
     <div class='small'>Hospital<b>{html.escape(hospital['hospital_name'])}{' · ' + html.escape(hospital['area']) if hospital.get('area') else ''}</b></div>
-    </div><p class='small'>No patient login. Your details show here only after you book a token.</p></div>
-    {bottom_nav(mode, slug)}"""
+    </div><p class='small'>No patient login. Your details show here only after you book a token.</p>
+    <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='myReports'>My Reports</b><br><span class='small'>View, download or upload report photo/PDF</span></span><span class='arrow'>›</span></a></div>
+    {reports_section(conn, mode, hospital, slug, reports_phone, reports_msg, booked[0]['phone'] if booked else '')}
+    {JS_LANG}{bottom_nav(mode, slug)}"""
     return body
 
 def staff_allowed(environ, mode):
@@ -1978,16 +2291,61 @@ def application(environ, start_response):
     def redirect(loc, headers=None):
         start_response("303 See Other", [("Location", loc)] + (headers or []))
         return [b""]
-    def patient_page(body_mode, ctx, msg="", booked=None, doc_id=None):
+    def patient_page(body_mode, ctx, msg="", booked=None, doc_id=None,
+                     reports_phone="", reports_msg="", clear_last_token=False):
         hosp = ctx.get("hospital")
         return page("Clinic Token Queue",
                     patient_body(conn, body_mode, msg, booked, doc_id, patient_acct,
                                  hospital=hosp, hospitals=ctx.get("hospitals"),
-                                 needs_select=ctx.get("needs_select", False)),
+                                 needs_select=ctx.get("needs_select", False),
+                                 reports_phone=reports_phone, reports_msg=reports_msg,
+                                 clear_last_token=clear_last_token),
                     body_mode, "patient", "/patient",
                     hospital_slug=hosp.get("slug") if hosp else None)
     try:
-        if environ["REQUEST_METHOD"] == "POST":
+        if environ["REQUEST_METHOD"] == "POST" and path == "/reports/upload":
+            length = int(environ.get("CONTENT_LENGTH") or 0)
+            if length > MAX_REPORT_BYTES + 262144:
+                # Drain a little is not safe for huge bodies; report plainly.
+                ctx = resolve_hospital_context(conn, mode, hospital_slug)
+                out = patient_page(ctx["mode"], ctx,
+                                   reports_msg="Report file must be 5 MB or smaller")
+            else:
+                raw = environ["wsgi.input"].read(length)
+                try:
+                    form, files = parse_multipart(environ.get("CONTENT_TYPE", ""), raw)
+                except ValueError as e:
+                    form, files = {}, {}
+                    upload_error = str(e)
+                else:
+                    upload_error = ""
+                mode = form.get("mode", mode)
+                if mode not in ("demo", "live"):
+                    mode = "demo"
+                hospital_slug = form.get("hospital", hospital_slug)
+                if mode == "demo":
+                    seed_demo(conn)
+                ctx = resolve_hospital_context(conn, mode, hospital_slug)
+                mode = ctx["mode"]; hosp = ctx.get("hospital")
+                phone = form.get("phone", "")
+                if not hosp:
+                    out = patient_page(mode, ctx, reports_phone=phone,
+                                       reports_msg="Select hospital first")
+                elif upload_error:
+                    out = patient_page(mode, ctx, reports_phone=phone,
+                                       reports_msg=upload_error)
+                else:
+                    filename, _ctype, data = files.get("report_file", ("", "", b""))
+                    try:
+                        saved = save_report(conn, mode, hosp["id"], form.get("name"),
+                                            phone, form.get("title"),
+                                            form.get("report_date"), filename, data)
+                        out = patient_page(mode, ctx, reports_phone=saved["phone"],
+                                           reports_msg=f"Report saved: {saved['title']}")
+                    except ValueError as e:
+                        out = patient_page(mode, ctx, reports_phone=phone,
+                                           reports_msg=str(e))
+        elif environ["REQUEST_METHOD"] == "POST":
             length = int(environ.get("CONTENT_LENGTH") or 0)
             form = {k: v[0] for k, v in parse_qs(environ["wsgi.input"].read(length).decode()).items()}
             mode = form.get("mode", mode)
@@ -2060,6 +2418,36 @@ def application(environ, start_response):
                               "open_time", "close_time", "maps_url", "latitude", "longitude")}}
                     out = page("Hospital", hospital_body(mode, shown, base, msg=str(e)),
                                mode, "hospital", "/hospital")
+            elif path == "/reports/delete":
+                ctx = resolve_hospital_context(conn, mode, hospital_slug)
+                mode = ctx["mode"]; hosp = ctx.get("hospital")
+                phone = form.get("phone", "")
+                if not hosp:
+                    out = patient_page(mode, ctx, reports_phone=phone,
+                                       reports_msg="Select hospital first")
+                else:
+                    try:
+                        gone = delete_report(conn, form.get("id"), mode, hosp["id"], phone)
+                        out = patient_page(mode, ctx, reports_phone=phone,
+                                           reports_msg=f"Report deleted: {gone['title']}")
+                    except ValueError as e:
+                        out = patient_page(mode, ctx, reports_phone=phone,
+                                           reports_msg=str(e))
+            elif path == "/cancel_token":
+                ctx = resolve_hospital_context(conn, mode, hospital_slug)
+                mode = ctx["mode"]; hosp = ctx.get("hospital")
+                if not hosp:
+                    out = patient_page(mode, ctx, "Select hospital first")
+                else:
+                    try:
+                        gone = cancel_patient_token(conn, mode, hosp["id"], doctor_id,
+                                                    form.get("token"), form.get("phone"))
+                        out = patient_page(
+                            mode, ctx,
+                            f"Token {gone['token']} cancelled. Queue updated.",
+                            doc_id=gone["doctor_id"], clear_last_token=True)
+                    except ValueError as e:
+                        out = patient_page(mode, ctx, str(e), doc_id=doctor_id)
             elif path == "/book":
                 ctx = resolve_hospital_context(conn, mode, hospital_slug)
                 mode = ctx["mode"]; hosp = ctx.get("hospital")
@@ -2171,9 +2559,28 @@ def application(environ, start_response):
             ctx = resolve_hospital_context(conn, mode, hospital_slug)
             mode = ctx["mode"]; hosp = ctx.get("hospital")
             try:
-                out = patient_page(mode, ctx, doc_id=doctor_id)
+                out = patient_page(mode, ctx, doc_id=doctor_id,
+                                   reports_phone=qs.get("reports_phone", [""])[0])
             except ValueError as e:
                 out = patient_page(mode, ctx, str(e), doc_id=None)
+        elif path == "/reports/file":
+            ctx = resolve_hospital_context(conn, mode, hospital_slug)
+            mode = ctx["mode"]; hosp = ctx.get("hospital")
+            report = (get_report(conn, qs.get("id", [""])[0], mode, hosp["id"],
+                                 qs.get("phone", [""])[0]) if hosp else None)
+            fpath = (os.path.join(UPLOAD_DIR, os.path.basename(report["stored_name"]))
+                     if report else "")
+            if not report or not os.path.isfile(fpath):
+                status = "404 Not Found"; ctype = "text/plain"; out = "Report not found"
+            else:
+                with open(fpath, "rb") as fh:
+                    out = fh.read()
+                ctype = report["content_type"]
+                disp = "attachment" if qs.get("download", [""])[0] == "1" else "inline"
+                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", report["original_name"] or "report")
+                extra_headers = [("Content-Disposition", f'{disp}; filename="{safe_name}"'),
+                                 ("X-Content-Type-Options", "nosniff"),
+                                 ("Cache-Control", "private, no-store")]
         elif path == "/hospital":
             if not hospital_acct:
                 return redirect(f"/hospital/login?mode={mode}")
@@ -2260,8 +2667,10 @@ def application(environ, start_response):
             status = "404 Not Found"; out = "Not found"
     finally:
         conn.close()
-    start_response(status, [("Content-Type", ctype)] + extra_headers)
-    return [out.encode()]
+    body_bytes = out if isinstance(out, bytes) else out.encode()
+    start_response(status, [("Content-Type", ctype),
+                            ("Content-Length", str(len(body_bytes)))] + extra_headers)
+    return [body_bytes]
 
 def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base=""):
     """Grouped by doctor; doctor_id filters to one doctor. Hospital-scoped."""
@@ -2308,7 +2717,7 @@ def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base=""):
             c = calc_for(p, state)
             text = whatsapp_text(p, c, state)
             body += f"""<div class='row'><div><b>{p['token']}. {html.escape(p['name'])}</b><div class='small'>{p['status']} · {p['source']} · fee {p['fee']}{(' · '+html.escape(p['mail_status'])) if p['mail_status'] else ''}</div></div>
-            <div><a class='btn btn2' target='_blank' href="{wa_link(p, text)}">WhatsApp</a>
+            <div>{'' if p['status']=='cancelled' else f"<a class='btn btn2' target='_blank' href=\"{wa_link(p, text)}\">WhatsApp</a>"}
             <form method="post" action="/action" style="display:inline"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="doctor_id" value="{d['id']}"><input type="hidden" name="token" value="{p['token']}"><input type="hidden" name="back" value="/reception">
             <button name="action" value="toggle_fee" class="btn2">Fee</button>
             <button name="action" value="{'recall' if p['status']=='absent' else 'absent'}" class="btn2">{'Recall' if p['status']=='absent' else 'Absent'}</button></form></div></div>"""
