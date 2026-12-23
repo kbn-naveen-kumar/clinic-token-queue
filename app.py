@@ -106,7 +106,6 @@ DEMO_HOSPITAL_SLUG = "city-care-clinic"
 DEMO_HOSPITAL_AREA = "Indiranagar, Bengaluru"
 DEMO_HOSPITAL_PROFILE = {
     "phone": "9876501234", "email": "demo@clinic.local",
-    "address": "100 Feet Road, Indiranagar, Bengaluru",
     "open_time": "09:00", "close_time": "21:00",
     "maps_url": "https://www.google.com/maps/search/?api=1&query=City+Care+Clinic+Bengaluru",
     "latitude": 12.9784, "longitude": 77.6408,  # Indiranagar, Bengaluru (approx)
@@ -344,6 +343,7 @@ def db():
     _add_column(conn, "hospital_accounts", "is_demo", "INTEGER DEFAULT 0")
     for _col in ("phone", "email", "address", "open_time", "close_time", "maps_url"):
         _add_column(conn, "hospital_accounts", _col, "TEXT DEFAULT ''")
+    conn.execute("UPDATE hospital_accounts SET address='' WHERE COALESCE(address,'')<>''")
     _add_column(conn, "hospital_accounts", "latitude", "REAL")
     _add_column(conn, "hospital_accounts", "longitude", "REAL")
     # Old doctors table had UNIQUE(mode,name,specialty): that blocks two hospitals
@@ -372,17 +372,17 @@ def db():
                       hash_password(secrets.token_urlsafe(24)), now().isoformat(),
                       DEMO_HOSPITAL_AREA, DEMO_HOSPITAL_SLUG,
                       DEMO_HOSPITAL_PROFILE["phone"], DEMO_HOSPITAL_PROFILE["email"],
-                      DEMO_HOSPITAL_PROFILE["address"], DEMO_HOSPITAL_PROFILE["open_time"],
+                      "", DEMO_HOSPITAL_PROFILE["open_time"],
                       DEMO_HOSPITAL_PROFILE["close_time"], DEMO_HOSPITAL_PROFILE["maps_url"],
                       DEMO_HOSPITAL_PROFILE["latitude"], DEMO_HOSPITAL_PROFILE["longitude"]))
         conn.commit()
     demo = demo_hospital(conn)
     if demo:  # backfill sample profile on demo rows created before profile fields
-        conn.execute("UPDATE hospital_accounts SET area=?, phone=?, email=?, address=?, "
+        conn.execute("UPDATE hospital_accounts SET area=?, phone=?, email=?, address='', "
                      "open_time=?, close_time=?, maps_url=?, latitude=?, longitude=? WHERE id=? AND "
-                     "(COALESCE(address,'')='' OR COALESCE(open_time,'')='' OR latitude IS NULL)",
+                     "(COALESCE(open_time,'')='' OR latitude IS NULL)",
                      (DEMO_HOSPITAL_AREA, DEMO_HOSPITAL_PROFILE["phone"],
-                      DEMO_HOSPITAL_PROFILE["email"], DEMO_HOSPITAL_PROFILE["address"],
+                      DEMO_HOSPITAL_PROFILE["email"],
                       DEMO_HOSPITAL_PROFILE["open_time"], DEMO_HOSPITAL_PROFILE["close_time"],
                       DEMO_HOSPITAL_PROFILE["maps_url"], DEMO_HOSPITAL_PROFILE["latitude"], DEMO_HOSPITAL_PROFILE["longitude"], demo["id"]))
         conn.commit()
@@ -758,7 +758,7 @@ def _clean_hospital_profile(hospital_name, area="", phone="", email="", address=
     if email and not EMAIL_RE.match(email):
         raise ValueError("Enter correct hospital email")
     return {"hospital_name": hospital_name, "area": (area or "").strip(),
-            "phone": phone, "email": email, "address": (address or "").strip(),
+            "phone": phone, "email": email, "address": "",  # full-address field removed
             "open_time": _clean_time(open_time, "open"),
             "close_time": _clean_time(close_time, "close"),
             "maps_url": _clean_maps_url(maps_url),
@@ -1291,10 +1291,15 @@ h1{font-size:18px;line-height:1.15;margin:0;letter-spacing:-.2px}
 .card{background:#fff;border:1px solid #d7f2ec;border-radius:16px;padding:12px;margin:8px 0;
 box-shadow:0 4px 18px rgba(15,80,75,.06)}
 label{font-size:12.5px;font-weight:650;color:#28554f}
-input,select{box-sizing:border-box;width:100%;min-height:44px;padding:10px 11px;border:1px solid #bfe8df;border-radius:11px;
+input,select{box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:44px;padding:10px 11px;border:1px solid #bfe8df;border-radius:11px;
 margin:3px 0 8px;font-size:16px;background:#fbfffe;color:#0f2e2b}
 input:focus,select:focus{outline:2px solid #5eead4;outline-offset:1px;border-color:#14b8a6}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.timegrid{align-items:start}
+.timefield{min-width:0}
+.timefield label{display:flex;align-items:center;min-height:18px;line-height:1.25;white-space:nowrap}
+.timefield input[type=time]{-webkit-appearance:none;appearance:none;display:block;width:100%;min-width:0;max-width:100%;
+height:48px;min-height:48px;margin:3px 0 8px;padding:10px;text-align:left}
 button,.btn{background:linear-gradient(140deg,#0f766e,#0d9488);color:#fff;border:0;min-height:44px;
 padding:10px 14px;border-radius:12px;font-weight:700;font-size:14px;cursor:pointer;
 text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center;
@@ -1822,14 +1827,14 @@ function allowPatientLocation(hospitalLat,hospitalLng){
   },{timeout:10000,maximumAge:0,enableHighAccuracy:true})}
 function useHospitalLocation(){
   if(!navigator.geolocation){
-    setLocStatus('hospital-location-status','Location not available. Enter latitude/longitude manually.');return}
+    setLocStatus('hospital-location-status','Location not available. You can sign up / save without it.');return}
   setLocStatus('hospital-location-status','Finding hospital location...');
   navigator.geolocation.getCurrentPosition(function(pos){
     document.getElementById('hospital_latitude').value=pos.coords.latitude.toFixed(7);
     document.getElementById('hospital_longitude').value=pos.coords.longitude.toFixed(7);
-    setLocStatus('hospital-location-status','Hospital location saved in form. Tap Sign Up / Save.');
+    setLocStatus('hospital-location-status','Hospital location saved. Tap Sign Up / Save.');
   },function(){
-    setLocStatus('hospital-location-status','Location not allowed. Enter latitude/longitude manually.');
+    setLocStatus('hospital-location-status','Location not allowed. You can sign up / save without it.');
   },{timeout:10000,maximumAge:60000})}
 function setDistance(km){km=parseFloat(km);if(!(km>=0))return;
   document.getElementById('distance_km').value=km;
@@ -1895,8 +1900,8 @@ def hospital_location_fields(values=None):
         return "" if value is None else html.escape(str(value), quote=True)
     return f"""<button type="button" class="btn2" style="width:100%" onclick="useHospitalLocation()">📍 Use hospital current location</button>
     <p class='small' id='hospital-location-status'>Tap when you are at the hospital. This helps calculate patient distance automatically.</p>
-    <div class="grid"><div><label>Latitude (optional)</label><input id="hospital_latitude" name="latitude" inputmode="decimal" value="{val('latitude')}" placeholder="12.9784000"></div>
-    <div><label>Longitude (optional)</label><input id="hospital_longitude" name="longitude" inputmode="decimal" value="{val('longitude')}" placeholder="77.6408000"></div></div>{JS_LOCATION}"""
+    <input type="hidden" id="hospital_latitude" name="latitude" value="{val('latitude')}">
+    <input type="hidden" id="hospital_longitude" name="longitude" value="{val('longitude')}">{JS_LOCATION}"""
 
 def page(title, body, mode, role="landing", path="/", hospital_slug=None):
     """Role-aware nav: patient never sees Reception/Doctor tabs and vice versa."""
@@ -2051,11 +2056,10 @@ def hospital_banner(hospital):
     timing_html = (f"<div class='small'>🕘 <span{_kn_attr(timing_kn(timing))}>"
                    f"{html.escape(timing)}</span></div>") if timing else ""
     address_html = ""
-    if hospital.get("address") or hospital.get("maps_url"):
-        address = html.escape(hospital.get("address") or "")
-        maps = (f" <a href='{html.escape(hospital['maps_url'], quote=True)}' "
-                f"target='_blank' rel='noopener' data-i18n='maps'>📍 Maps</a>") if hospital.get("maps_url") else ""
-        address_html = f"<div class='small'>{address}{maps}</div>"
+    if hospital.get("maps_url"):
+        maps = (f"<a href='{html.escape(hospital['maps_url'], quote=True)}' "
+                f"target='_blank' rel='noopener' data-i18n='maps'>📍 Maps</a>")
+        address_html = f"<div class='small'>{maps}</div>"
     phone_html = (f"<div class='small'>📞 {html.escape(hospital['phone'])}</div>"
                   if hospital.get("phone") else "")
     details = timing_html + address_html + phone_html
@@ -2079,8 +2083,6 @@ def hospital_profile_card(mode, hospital, msg=""):
         lines.append(f"📍 {html.escape(hospital['area'])}")
     if timing:
         lines.append(f"🕘 {html.escape(timing)}")
-    if hospital.get("address"):
-        lines.append(html.escape(hospital["address"]))
     if hospital.get("phone"):
         lines.append(f"📞 {html.escape(hospital['phone'])}")
     if hospital.get("email"):
@@ -2088,7 +2090,7 @@ def hospital_profile_card(mode, hospital, msg=""):
     if hospital.get("maps_url"):
         lines.append(f"<a href='{html.escape(hospital['maps_url'], quote=True)}' "
                      f"target='_blank' rel='noopener'>Google Maps link</a>")
-    summary = "<br>".join(lines) or "Add area, timing and address so patients can find you."
+    summary = "<br>".join(lines) or "Add area and timing so patients can find you."
     err = f"<p class='err'>{html.escape(msg)}</p>" if msg else ""
     return f"""<div class='card'><h3>Hospital details</h3>
     <div><b>🏥 {html.escape(hospital['hospital_name'])}</b></div>
@@ -2100,9 +2102,8 @@ def hospital_profile_card(mode, hospital, msg=""):
     <div class="grid"><div><label>Phone</label><input name="phone" inputmode="tel" value="{val('phone')}"></div>
     <div><label>Email</label><input name="email" type="email" value="{val('email')}"></div></div>
     <p class='small'>Phone or email is your login. Patient link + QR stays same.</p>
-    <label>Full address (optional)</label><input name="address" value="{val('address')}">
-    <div class="grid"><div><label>Open time</label><input name="open_time" type="time" value="{val('open_time')}"></div>
-    <div><label>Close time</label><input name="close_time" type="time" value="{val('close_time')}"></div></div>
+    <div class="grid timegrid"><div class="timefield"><label>Open time</label><input name="open_time" type="time" value="{val('open_time')}"></div>
+    <div class="timefield"><label>Close time</label><input name="close_time" type="time" value="{val('close_time')}"></div></div>
     <label>Google Maps link (optional)</label><input name="maps_url" type="url" value="{val('maps_url')}" placeholder="https://maps.google.com/...">
     {hospital_location_fields(hospital)}
     <button class="btn2">Save hospital details</button></form></details></div>"""
@@ -2171,9 +2172,8 @@ def auth_body(role, kind, mode, msg="", values=None, hospital=None):
         <div class="grid"><div><label>Phone</label><input name="phone" inputmode="tel" value="{val('phone')}" autocomplete="tel" placeholder="10 digit"></div>
         <div><label>Email</label><input name="email" type="email" value="{val('email')}" autocomplete="email"></div></div>
         <p class='small'>Phone or email is your login. You will get your own patient link + QR code.</p>
-        <label>Full address (optional)</label><input name="address" value="{val('address')}" placeholder="Road, landmark">
-        <div class="grid"><div><label>Open time (optional)</label><input name="open_time" type="time" value="{val('open_time')}"></div>
-        <div><label>Close time (optional)</label><input name="close_time" type="time" value="{val('close_time')}"></div></div>
+        <div class="grid timegrid"><div class="timefield"><label>Open time (optional)</label><input name="open_time" type="time" value="{val('open_time')}"></div>
+        <div class="timefield"><label>Close time (optional)</label><input name="close_time" type="time" value="{val('close_time')}"></div></div>
         <label>Google Maps link (optional)</label><input name="maps_url" type="url" value="{val('maps_url')}" placeholder="https://maps.google.com/...">
         {hospital_location_fields(v)}
         <label>Password *</label><input name="password" type="password" required autocomplete="new-password">
@@ -2981,7 +2981,7 @@ def application(environ, start_response):
                             conn, form.get("hospital_name"), form.get("identifier"),
                             form.get("password", ""), form.get("area", ""),
                             phone=form.get("phone", ""), email=form.get("email", ""),
-                            address=form.get("address", ""), open_time=form.get("open_time", ""),
+                            open_time=form.get("open_time", ""),
                             close_time=form.get("close_time", ""), maps_url=form.get("maps_url", ""),
                             latitude=form.get("latitude"), longitude=form.get("longitude"))
                     else:
@@ -3006,10 +3006,10 @@ def application(environ, start_response):
                 try:
                     updated = update_hospital_profile(
                         conn, hospital_acct["id"], form.get("hospital_name"),
-                        form.get("area", ""), form.get("phone", ""), form.get("email", ""),
-                        form.get("address", ""), form.get("open_time", ""),
-                        form.get("close_time", ""), form.get("maps_url", ""),
-                        form.get("latitude"), form.get("longitude"))
+                        area=form.get("area", ""), phone=form.get("phone", ""),
+                        email=form.get("email", ""), open_time=form.get("open_time", ""),
+                        close_time=form.get("close_time", ""), maps_url=form.get("maps_url", ""),
+                        latitude=form.get("latitude"), longitude=form.get("longitude"))
                     out = page("Hospital", hospital_body(mode, updated, base,
                                msg=""), mode, "hospital", "/hospital")
                     out = out.replace("<h3>Hospital details</h3>",
@@ -3017,7 +3017,7 @@ def application(environ, start_response):
                 except ValueError as e:
                     # Keep typed values visible for correction, slug unchanged.
                     shown = {**hospital_acct, **{k: form.get(k, "") for k in
-                             ("hospital_name", "area", "phone", "email", "address",
+                             ("hospital_name", "area", "phone", "email",
                               "open_time", "close_time", "maps_url", "latitude", "longitude")}}
                     out = page("Hospital", hospital_body(mode, shown, base, msg=str(e)),
                                mode, "hospital", "/hospital")
@@ -3289,7 +3289,6 @@ def application(environ, start_response):
                                   "hospital_slug": hosp["slug"],
                                   "hospital_area": hosp.get("area") or "",
                                   "hospital_timing": hospital_timing(hosp),
-                                  "hospital_address": hosp.get("address") or "",
                                   "hospital_phone": hosp.get("phone") or "",
                                   "hospital_maps_url": hosp.get("maps_url") or "",
                                   "hospital_latitude": hosp.get("latitude"),

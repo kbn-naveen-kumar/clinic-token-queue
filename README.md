@@ -173,15 +173,19 @@ confirmation email/WhatsApp with Hospital, Doctor and leave-home time.
 
 **Hospital login only:** **New hospital? Sign up** with hospital name (required),
 area/city, phone, email, password (required; phone or email is the login, both
-can be given and either logs in), plus optional full address, open time, close
-time and Google Maps link. There is no fee field. Sign-up and Edit hospital
-details also have **Use hospital current location** (geolocation on tap fills
-latitude/longitude) plus manual latitude/longitude fields; coordinates migrate
-automatically (`latitude`/`longitude` columns) and demo City Care Clinic has
-Indiranagar, Bengaluru coordinates. Hospital hub and Reception show **Hospital
-details** with an **Edit hospital details** form (name can change; the patient
-link slug + QR stays the same). Patient pages show hospital name + area + timing
-(Open-Close) + address/Maps link + phone when set, compact. Confirmation
+can be given and either logs in), plus optional open time, close
+time and Google Maps link. Open/Close time sit side by side in equal-width,
+equal-height fields with aligned labels (no phone overflow, also in Edit
+hospital details). There is no fee field and no full-address field.
+Sign-up and Edit hospital details also have **Use hospital current location**:
+geolocation on tap stores the coordinates in hidden fields automatically for
+patient distance calculation - no visible latitude/longitude fields to type.
+Coordinates migrate automatically (`latitude`/`longitude` columns) and demo
+City Care Clinic has Indiranagar, Bengaluru coordinates. Hospital hub and
+Reception show **Hospital details** with an **Edit hospital details** form
+(name can change; the patient link slug + QR stays the same). Patient pages
+show hospital name + area + timing (Open-Close) + Maps link + phone when set,
+compact - no hospital address anywhere. Confirmation
 email/WhatsApp Hospital line includes the area. `/hospital`, `/reception`,
 `/doctor` and staff POSTs (walk-in, add/edit/remove doctor, queue actions, edit
 hospital) need a hospital session - signed-out visits redirect to Hospital Login.
