@@ -23,8 +23,16 @@ button shine/press, and booking-success token card flip/pop. Small pointer-tilt
 JS on role cards runs only for mouse/pen (hover + fine pointer); touch and
 `prefers-reduced-motion` disable animations/tilt. Compact layout unchanged.
 
+**Dashboard (23 Dec 2026):** landing has clear sections - **🚀 Start here**
+(patient/hospital cards), **🪜 How it works** (3 steps), **✨ Why wait at
+home?** (features). Patient dashboard: hospital line, **Live queue** stats
+cards in one equal row (**Now Serving / Waiting / Next Token**, soft 3D
+gradients), then prominent **⚡ Quick Book**, then **🩺 Doctor queue** (neat
+rows: doctor + specialty left, Now/Waiting pills right), then Track token.
+Equal spacing/alignment, compact phone-first.
+
 **Quick Book (23 Dec 2026):** patient booking is one compact **⚡ Quick Book**
-card first on the page - doctor chips (name + specialty + waiting, tap to
+card under the live stats - doctor chips (name + specialty + waiting, tap to
 select, no dropdown), then only Name + Mobile required and a visible
 **Email for confirmation** field (confirmation mail sends automatically to
 that email), and one big **Allow my location** button only for location
@@ -32,11 +40,12 @@ that email), and one big **Allow my location** button only for location
 are no 1-2/5/10/15 km distance chips - manual distance/travel is only a small
 fallback under **Change distance** if location is denied/unavailable). Name, mobile,
 email and selected doctor are remembered in browser localStorage and prefilled
-next time on the same phone. A sticky bottom bar always shows the estimate
-(Next token ~N, doctor, wait ~M mins, updates on chip tap) with the
-**Book Token** button. Hospital card is one line with expandable Details,
-now-serving is one compact row with **All doctors queue** collapsed, and
-Track token is collapsed - much less scrolling to book.
+next time on the same phone. A fixed bottom Book bar (outside card flow, solid white, z-index 60) always
+shows the estimate (Next token ~N, doctor, wait ~M mins, updates on chip tap)
+with the **Book Token** button; the page reserves 124px + safe-area bottom
+padding (plus scroll-padding) so the last fields/text scroll fully above the
+bar with nothing hidden behind it. Hospital card is one line with expandable
+Details and Track token is collapsed - much less scrolling to book.
 
 **Exact location display (23 Dec 2026):** tapping **Allow my location** shows
 "Finding your exact location...", then immediately - on GPS success, before
