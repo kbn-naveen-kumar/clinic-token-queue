@@ -177,9 +177,23 @@ can be given and either logs in), plus optional open time, close
 time and Google Maps link. Open/Close time sit side by side in equal-width,
 equal-height fields with aligned labels (no phone overflow, also in Edit
 hospital details). There is no fee field and no full-address field.
-Sign-up and Edit hospital details also have **Use hospital current location**:
-geolocation on tap stores the coordinates in hidden fields automatically for
-patient distance calculation - no visible latitude/longitude fields to type.
+Sign-up and Edit hospital details also have **Use hospital current location**
+(`type="button"`, never submits the form): tap shows "Finding hospital
+location... tap Allow", then on success the coordinates save into hidden
+fields automatically for patient distance calculation, the exact area/address
+shows (OpenStreetMap lookup), Area/city and Google Maps link auto-fill if
+blank, and the button turns "Hospital location saved". Denied/timeout/
+unavailable shows a clear red message (iPhone Settings > Privacy & Security >
+Location Services > Safari Websites; open in Safari, not Instagram/WhatsApp)
+and sign-up still works without location. No visible latitude/longitude
+fields to type. Hospital Sign Up validates inline with a clear red error box
+scrolled into view (hospital name, 10-digit phone starting 6-9 with +91
+cleaned, correct email, phone-or-email login, password at least 6 characters),
+accepts a Google Maps link pasted without `https://`, blocks double-tap
+("Creating hospital account..."), duplicate phone/email says to login instead
+of signing up again with typed values kept, and success always redirects to
+the live hospital hub (`/hospital?mode=live`, own patient link + QR) even if
+Sign Up was opened from the Demo toggle.
 Coordinates migrate automatically (`latitude`/`longitude` columns) and demo
 City Care Clinic has Indiranagar, Bengaluru coordinates. Hospital hub and
 Reception show **Hospital details** with an **Edit hospital details** form

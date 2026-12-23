@@ -669,7 +669,7 @@ def parse_multipart(content_type, body):
 
 def _check_password(password):
     if not password or len(password) < 6:
-        raise ValueError("Password must be at least 6 characters")
+        raise ValueError("Password must be at least 6 characters. Type a longer password and tap Sign Up again.")
 
 def create_patient_account(conn, name, phone, email, password):
     name = (name or "").strip(); phone = _clean_phone(phone)
@@ -729,9 +729,13 @@ def _clean_maps_url(value):
     url = (value or "").strip()
     if not url:
         return ""
+    if " " in url:
+        raise ValueError("Enter correct Google Maps link, or leave it blank")
+    if "://" not in url:  # pasted maps.app.goo.gl/... without https://
+        url = "https://" + url
     parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.netloc or " " in url:
-        raise ValueError("Enter correct Google Maps link (starts with https://)")
+    if parsed.scheme not in ("https", "http") or not parsed.netloc or "." not in parsed.netloc:
+        raise ValueError("Enter correct Google Maps link, or leave it blank")
     return url
 
 def _clean_coord(value, label, low, high):
@@ -795,7 +799,7 @@ def create_hospital_account(conn, hospital_name, identifier, password, area="",
     login_id = profile["email"] or profile["phone"]
     _check_password(password)
     if _hospital_duplicate(conn, login_id, profile["phone"], profile["email"]):
-        raise ValueError("This email/mobile is already registered. Please login.")
+        raise ValueError("This phone/email is already registered. Tap Hospital Login below and login with the same phone/email - do not sign up again.")
     first_hospital = not list_live_hospitals(conn)
     slug = _unique_slug(conn, profile["hospital_name"])
     cur = conn.execute("INSERT INTO hospital_accounts"
@@ -834,7 +838,7 @@ def update_hospital_profile(conn, hospital_id, hospital_name, area="", phone="",
     login_id = profile["email"] or profile["phone"]
     if _hospital_duplicate(conn, login_id, profile["phone"], profile["email"],
                            exclude_id=int(hospital_id)):
-        raise ValueError("This email/mobile is already registered. Please login.")
+        raise ValueError("This phone/email is already registered. Tap Hospital Login below and login with the same phone/email - do not sign up again.")
     cur = conn.execute("UPDATE hospital_accounts SET hospital_name=?, login_id=?, area=?, "
                        "phone=?, email=?, address=?, open_time=?, close_time=?, maps_url=?, "
                        "latitude=?, longitude=? WHERE id=?",
@@ -1561,6 +1565,14 @@ box-shadow:0 14px 28px rgba(0,0,0,.6),inset 0 2px 4px rgba(255,255,255,.15);anim
 .availtoggle{margin:8px 0}.availtoggle button{width:100%}
 .quickbook{border:1px solid var(--line);box-shadow:0 16px 34px rgba(0,0,0,.5)}
 .locbtn{background:#1c1c1c!important;color:#fff!important;border:1px solid #3a4a12!important;box-shadow:none!important;text-align:left;justify-content:flex-start}
+.locstatus{display:block;margin:7px 0;padding:10px 12px;border:1px solid #3a4a12;border-radius:12px;background:#141a06;color:#e5e5e5!important;font-size:13.5px;line-height:1.45}
+.locstatus.waiting{border-color:var(--lime);color:var(--lime2)!important;font-weight:700}
+.locstatus.ok{border-color:var(--lime);color:#fff!important;font-weight:700}
+.locstatus.err{border-color:#dc2626;background:#2a0a0a;color:#fecaca!important;font-weight:700}
+.form-error{display:none;margin:10px 0;padding:12px;border:1.5px solid #dc2626;border-radius:12px;background:#2a0a0a;color:#fecaca;font-weight:800;line-height:1.45}
+.form-error.show{display:block}
+.hospital-location-btn{min-height:52px;font-size:16px;font-weight:800}
+.hospital-location-btn:disabled{opacity:.75}
 .exactloc{background:linear-gradient(145deg,#1d2608,#101408);border-color:var(--lime)}
 .exactloc .loctitle,.exactloc .area,.exactloc a{color:var(--lime)}
 .exactloc .addr{color:#fff}.exactloc .coords{color:var(--mut)}
@@ -1825,17 +1837,68 @@ function allowPatientLocation(hospitalLat,hospitalLng){
     openManualDistance();
     setLocStatus('location-status','Location not allowed. Enter distance manually below.','ಸ್ಥಳ ಅನುಮತಿ ಇಲ್ಲ. ಕೆಳಗೆ ದೂರವನ್ನು ಕೈಯಿಂದ ನಮೂದಿಸಿ.');
   },{timeout:10000,maximumAge:0,enableHighAccuracy:true})}
-function useHospitalLocation(){
+function setHospitalLocStatus(status,text,cls){
+  if(!status)return;status.textContent=text;
+  status.className='small locstatus hospital-location-status'+(cls?' '+cls:'');
+  status.removeAttribute('hidden');status.style.display='block';
+  try{status.scrollIntoView({behavior:'smooth',block:'nearest'})}catch(e){}}
+function useHospitalLocation(btn){
+  // iOS Safari / in-app browsers: must run directly from the tap, show
+  // requesting state at once, and explain denial (no silent nothing).
+  var form=btn&&btn.closest?btn.closest('form'):null;
+  var status=form?form.querySelector('.hospital-location-status'):
+    document.getElementById('hospital-location-status');
+  var latInput=form?form.querySelector('input[name="latitude"]'):
+    document.getElementById('hospital_latitude');
+  var lngInput=form?form.querySelector('input[name="longitude"]'):
+    document.getElementById('hospital_longitude');
+  var original=btn?btn.textContent:'';
+  function restore(text){if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');
+    btn.textContent=text||original}}
+  if(window.isSecureContext===false){
+    setHospitalLocStatus(status,'Location needs a secure https link. Open this page with https:// in Safari, then tap again. You can sign up without it.','err');
+    return false}
   if(!navigator.geolocation){
-    setLocStatus('hospital-location-status','Location not available. You can sign up / save without it.');return}
-  setLocStatus('hospital-location-status','Finding hospital location...');
+    setHospitalLocStatus(status,'Location is not available in this browser. Open this link in Safari or Chrome, then tap again. You can sign up / save without it.','err');
+    return false}
+  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');
+    btn.textContent='📍 Finding hospital location...'}
+  setHospitalLocStatus(status,'Finding hospital location... If your phone asks, tap Allow.','waiting');
   navigator.geolocation.getCurrentPosition(function(pos){
-    document.getElementById('hospital_latitude').value=pos.coords.latitude.toFixed(7);
-    document.getElementById('hospital_longitude').value=pos.coords.longitude.toFixed(7);
-    setLocStatus('hospital-location-status','Hospital location saved. Tap Sign Up / Save.');
-  },function(){
-    setLocStatus('hospital-location-status','Location not allowed. You can sign up / save without it.');
-  },{timeout:10000,maximumAge:60000})}
+    var lat=pos.coords.latitude,lng=pos.coords.longitude;
+    if(latInput)latInput.value=lat.toFixed(7);
+    if(lngInput)lngInput.value=lng.toFixed(7);
+    if(form){var maps=form.querySelector('input[name="maps_url"]');
+      if(maps&&!maps.value)maps.value='https://www.google.com/maps?q='+lat.toFixed(7)+','+lng.toFixed(7)}
+    restore('✅ Hospital location saved - tap to update');
+    var acc=pos.coords.accuracy?' (accuracy \u00B1'+Math.round(pos.coords.accuracy)+' m)':'';
+    setHospitalLocStatus(status,'✅ Hospital location saved'+acc+'. Finding exact area... Tap Sign Up / Save to finish.','ok');
+    // Exact area/address if possible (OpenStreetMap, no key); failure keeps success.
+    if(!window.fetch)return;
+    var url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat='+
+      encodeURIComponent(lat)+'&lon='+encodeURIComponent(lng)+'&zoom=18&addressdetails=1';
+    fetch(url,{headers:{'Accept':'application/json'}}).then(function(r){
+      if(!r.ok)throw new Error('geocode');return r.json()}).then(function(d){
+      var a=(d&&d.address)||{};
+      var area=[a.suburb||a.neighbourhood||a.village||a.city_district||'',
+        a.city||a.town||a.county||''].filter(Boolean).join(', ');
+      var full=(d&&d.display_name)||area;
+      if(form&&area){var areaInput=form.querySelector('input[name="area"]');
+        if(areaInput&&!areaInput.value)areaInput.value=area}
+      if(full)setHospitalLocStatus(status,'✅ Hospital location saved: '+full+
+        '. Tap Sign Up / Save to finish.','ok');
+    }).catch(function(){
+      setHospitalLocStatus(status,'✅ Hospital location saved'+acc+
+        '. Tap Sign Up / Save to finish.','ok')});
+  },function(err){
+    restore();
+    var msg='Location not allowed. You can sign up / save without it.';
+    if(err&&err.code===1)msg='Location permission denied. iPhone: Settings > Privacy & Security > Location Services > Safari Websites > While Using the App, then tap this button again. If you opened this inside Instagram/WhatsApp, open the link in Safari first. You can also sign up without location.';
+    else if(err&&err.code===3)msg='Location took too long. Go near a window/outside and tap Use hospital current location again. You can sign up without it.';
+    else if(err&&err.code===2)msg='Phone could not find location now. Check Location Services is ON and tap again. You can sign up without it.';
+    setHospitalLocStatus(status,msg,'err');
+  },{timeout:15000,maximumAge:0,enableHighAccuracy:true});
+  return false}
 function setDistance(km){km=parseFloat(km);if(!(km>=0))return;
   document.getElementById('distance_km').value=km;
   let travel=Math.max(1,Math.round(km*3));
@@ -1893,13 +1956,56 @@ update();
 }catch(e){}})();
 </script>"""
 
+JS_HOSPITAL_FORM = """<script>
+// Hospital Sign Up / Edit: clear inline errors (iOS in-app browsers can hide
+// native validation bubbles), 10-digit phone, password >= 6, no double tap.
+(function(){try{
+document.querySelectorAll('form.hospital-form').forEach(function(form){
+  var errBox=form.querySelector('.form-error');
+  if(errBox&&errBox.classList.contains('show')&&errBox.textContent.trim()){
+    setTimeout(function(){try{errBox.scrollIntoView({behavior:'smooth',block:'center'})}catch(e){}},60)}
+  function showError(msg,field){
+    if(errBox){errBox.textContent=msg;errBox.classList.add('show');
+      try{errBox.scrollIntoView({behavior:'smooth',block:'center'})}catch(e){}}
+    if(field){try{field.focus({preventScroll:true})}catch(e){field.focus()}}}
+  function cleanPhone(v){var d=String(v||'').replace(/\\D/g,'');
+    if(d.length===12&&d.slice(0,2)==='91')d=d.slice(2);
+    if(d.length===11&&d.charAt(0)==='0')d=d.slice(1);
+    return d}
+  var phone=form.querySelector('input[name="phone"]');
+  if(phone)phone.addEventListener('input',function(){
+    var c=cleanPhone(phone.value);if(c.length<=10&&c!==phone.value)phone.value=c});
+  form.addEventListener('submit',function(ev){
+    var name=form.querySelector('input[name="hospital_name"]');
+    var email=form.querySelector('input[name="email"]');
+    var pass=form.querySelector('input[name="password"]');
+    if(phone)phone.value=cleanPhone(phone.value);
+    var msg='',field=null;
+    if(name&&!name.value.trim()){msg='Enter hospital name.';field=name}
+    else if(phone&&phone.value&&!/^[6-9][0-9]{9}$/.test(phone.value)){
+      msg='Enter 10 digit hospital phone number (starting 6, 7, 8 or 9).';field=phone}
+    else if(email&&email.value.trim()&&!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email.value.trim())){
+      msg='Enter correct hospital email, or leave email blank.';field=email}
+    else if((!phone||!phone.value)&&(!email||!email.value.trim())){
+      msg='Enter hospital phone or email - this is your login.';field=phone||email}
+    else if(pass&&pass.value.length<6){
+      msg='Password must be at least 6 characters.';field=pass}
+    if(msg){ev.preventDefault();showError(msg,field);return}
+    if(errBox)errBox.classList.remove('show');
+    var btn=form.querySelector('button[type="submit"],button:not([type])');
+    if(btn){btn.disabled=true;
+      btn.textContent=form.id==='hospital-signup-form'?'Creating hospital account...':'Saving...'}
+  })});
+}catch(e){}})();
+</script>"""
+
 def hospital_location_fields(values=None):
     v = values or {}
     def val(k):
         value = v.get(k)
         return "" if value is None else html.escape(str(value), quote=True)
-    return f"""<button type="button" class="btn2" style="width:100%" onclick="useHospitalLocation()">📍 Use hospital current location</button>
-    <p class='small' id='hospital-location-status'>Tap when you are at the hospital. This helps calculate patient distance automatically.</p>
+    return f"""<button type="button" class="btn2 locbtn hospital-location-btn" style="width:100%" onclick="return useHospitalLocation(this)">📍 Use hospital current location</button>
+    <p class='small locstatus hospital-location-status' id='hospital-location-status' role='status' aria-live='polite'>Tap when you are at the hospital. Allow location if your phone asks. This helps calculate patient distance automatically.</p>
     <input type="hidden" id="hospital_latitude" name="latitude" value="{val('latitude')}">
     <input type="hidden" id="hospital_longitude" name="longitude" value="{val('longitude')}">{JS_LOCATION}"""
 
@@ -2096,7 +2202,7 @@ def hospital_profile_card(mode, hospital, msg=""):
     <div><b>🏥 {html.escape(hospital['hospital_name'])}</b></div>
     <div class='small'>{summary}</div>{err}
     <details><summary class='small'>Edit hospital details</summary>
-    <form method="post" action="/edit_hospital"><input type="hidden" name="mode" value="{mode}">
+    <form method="post" action="/edit_hospital" class="hospital-form" novalidate><input type="hidden" name="mode" value="{mode}"><p class='form-error' role='alert'></p>
     <label>Hospital name *</label><input name="hospital_name" required value="{val('hospital_name')}">
     <label>Area / city</label><input name="area" value="{val('area')}" placeholder="e.g. Koramangala, Bengaluru">
     <div class="grid"><div><label>Phone</label><input name="phone" inputmode="tel" value="{val('phone')}"></div>
@@ -2104,9 +2210,9 @@ def hospital_profile_card(mode, hospital, msg=""):
     <p class='small'>Phone or email is your login. Patient link + QR stays same.</p>
     <div class="grid timegrid"><div class="timefield"><label>Open time</label><input name="open_time" type="time" value="{val('open_time')}"></div>
     <div class="timefield"><label>Close time</label><input name="close_time" type="time" value="{val('close_time')}"></div></div>
-    <label>Google Maps link (optional)</label><input name="maps_url" type="url" value="{val('maps_url')}" placeholder="https://maps.google.com/...">
+    <label>Google Maps link (optional)</label><input name="maps_url" type="text" inputmode="url" autocapitalize="none" autocorrect="off" value="{val('maps_url')}" placeholder="https://maps.google.com/...">
     {hospital_location_fields(hospital)}
-    <button class="btn2">Save hospital details</button></form></details></div>"""
+    <button class="btn2" type="submit">Save hospital details</button></form>{JS_HOSPITAL_FORM}</details></div>"""
 
 def landing_body(mode):
     note = ("Demo sample queue - for testing" if mode == "demo"
@@ -2165,19 +2271,21 @@ def auth_body(role, kind, mode, msg="", values=None, hospital=None):
         <button style="width:100%">Login</button></form>
         <p class='small'>New patient? <a href="/patient/signup?mode={mode}{slug_q}">Sign up</a></p></div>"""
     if kind == "signup":
-        return f"""<div class='card'><h3>Hospital Sign Up</h3>{err}
-        <form method="post" action="/hospital/signup"><input type="hidden" name="mode" value="{mode}">
+        err_html = (f"<p class='form-error show' role='alert'>{html.escape(msg)}</p>"
+                    if msg else "<p class='form-error' role='alert'></p>")
+        return f"""<div class='card'><h3>Hospital Sign Up</h3>
+        <form method="post" action="/hospital/signup" id="hospital-signup-form" class="hospital-form" novalidate><input type="hidden" name="mode" value="{mode}">{err_html}
         <label>Hospital name *</label><input name="hospital_name" required value="{val('hospital_name')}">
         <label>Area / city</label><input name="area" value="{val('area')}" placeholder="e.g. Koramangala, Bengaluru">
-        <div class="grid"><div><label>Phone</label><input name="phone" inputmode="tel" value="{val('phone')}" autocomplete="tel" placeholder="10 digit"></div>
+        <div class="grid"><div><label>Phone</label><input name="phone" inputmode="tel" value="{val('phone')}" autocomplete="tel" placeholder="10 digit mobile"></div>
         <div><label>Email</label><input name="email" type="email" value="{val('email')}" autocomplete="email"></div></div>
         <p class='small'>Phone or email is your login. You will get your own patient link + QR code.</p>
         <div class="grid timegrid"><div class="timefield"><label>Open time (optional)</label><input name="open_time" type="time" value="{val('open_time')}"></div>
         <div class="timefield"><label>Close time (optional)</label><input name="close_time" type="time" value="{val('close_time')}"></div></div>
-        <label>Google Maps link (optional)</label><input name="maps_url" type="url" value="{val('maps_url')}" placeholder="https://maps.google.com/...">
+        <label>Google Maps link (optional)</label><input name="maps_url" type="text" inputmode="url" autocapitalize="none" autocorrect="off" value="{val('maps_url')}" placeholder="https://maps.google.com/...">
         {hospital_location_fields(v)}
-        <label>Password *</label><input name="password" type="password" required autocomplete="new-password">
-        <button style="width:100%">Sign Up</button></form>
+        <label>Password * (at least 6 characters)</label><input name="password" type="password" required minlength="6" autocomplete="new-password" placeholder="Minimum 6 characters">
+        <button type="submit" style="width:100%">Sign Up</button></form>{JS_HOSPITAL_FORM}
         <p class='small'>Already have account? <a href="/hospital/login?mode={mode}">Hospital Login</a></p></div>"""
     return f"""<div class='card'><h3>Hospital Login</h3>{err}
     <form method="post" action="/hospital/login"><input type="hidden" name="mode" value="{mode}">
@@ -2990,7 +3098,9 @@ def application(environ, start_response):
                     if role == "patient":
                         dest = f"/patient?mode={mode}" + (f"&hospital={hosp['slug']}" if hosp else "")
                     else:
-                        dest = f"/hospital?mode={mode}"
+                        # Real hospital account always lands on its live hub,
+                        # even if Sign Up was opened from the Demo toggle.
+                        dest = "/hospital?mode=live"
                     return redirect(dest, [("Set-Cookie", session_cookie_header(environ, token))])
                 except ValueError as e:
                     title = ("Patient " if role == "patient" else "Hospital ") + ("Sign Up" if kind == "signup" else "Login")
@@ -3170,7 +3280,7 @@ def application(environ, start_response):
                 dest = f"/patient?mode={mode}" + (f"&hospital={hosp['slug']}" if hosp else "")
                 return redirect(dest)
             if role == "hospital" and hospital_acct:
-                return redirect(f"/hospital?mode={mode}")
+                return redirect("/hospital?mode=live")
             title = ("Patient " if role == "patient" else "Hospital ") + ("Sign Up" if kind == "signup" else "Login")
             out = page(title, auth_body(role, kind, mode, hospital=hosp), mode, "landing", path)
         elif path == "/patient":
