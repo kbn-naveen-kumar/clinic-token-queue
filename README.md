@@ -40,12 +40,25 @@ waiting token removes it from the queue at once (waiting count/estimates
 update, token number is not reused); cancelling the serving token calls the
 next waiting patient. Done/absent/cancelled tokens cannot be cancelled, and a
 wrong mobile number cannot cancel someone else's token.
-**Language toggle:** **English | ಕನ್ನಡ** buttons on the patient dashboard
-translate the main labels/buttons (Now Serving, Waiting, Next Token, Select
-Doctor, Quick Book, Name/Mobile/Email, Allow my location, Book Token, Doctor
-queue, My Tokens, Appointments, Profile, Reports, Upload/Show Reports, Cancel
-Token, bottom navigation, Available/Busy, token-pass labels) and the choice
-is remembered on the phone (`clinicLang` in localStorage).
+**Language toggle - everything Kannada (23 Dec 2026):** **English | ಕನ್ನಡ**
+buttons on the patient dashboard translate the **whole patient side, all
+four tabs** - header/nav/Hospital Login, Now Serving/Live/Waiting/Next Token,
+Select Doctor + specialties (General Physician = ಸಾಮಾನ್ಯ ವೈದ್ಯರು, Child/Skin/
+Eye Specialist, Dental) + Available/Busy/On Leave, Quick Book labels,
+placeholders and validation, Allow my location + exact-location card +
+manual distance, book estimate/leave-home time, My Tokens token pass
+(distance/travel/sound/vibration), Track/Cancel forms and doctor select
+options, Doctor queue Now/Waiting pills, Profile Name/Mobile/Email/Hospital,
+Not given / Book a token first, the no-login sentence, My Reports,
+Previous History Reports/Prescriptions/Previous Visits, empty states,
+sample/real report cards (View/Download/SAMPLE/PDF/Photo/KB, report types),
+sample dummy report previews, statuses (waiting/serving/done/absent/
+cancelled), server messages (booked/cancelled/mail sent/errors), AM/PM,
+sound state and Kannada voice alert, and bottom navigation. Patient/doctor/
+hospital names, numbers, email and custom specialty text entered by a
+hospital stay as entered. Pressing **English** restores everything, and the
+choice is remembered on the phone (`clinicLang` in localStorage), including
+after booking/reload.
 
 **Doctor Available / On Leave Today (23 Dec 2026):** Reception shows each
 doctor with a green **🟢 Available** / red **🔴 On Leave Today** pill and a

@@ -43,6 +43,64 @@ def doctor_label(d):
     spec = d.get("doctor_specialty") or d.get("specialty") or ""
     return f"{name} - {spec}" if spec else name
 
+# Kannada patient side: known specialty/status/report words translate when
+# ಕನ್ನಡ is pressed; patient/doctor/hospital names, numbers and custom
+# specialty text entered by a hospital stay as entered.
+KN_SPECIALTY = {
+    "General Physician": "ಸಾಮಾನ್ಯ ವೈದ್ಯರು",
+    "Child Specialist": "ಮಕ್ಕಳ ತಜ್ಞರು",
+    "Skin Specialist": "ಚರ್ಮ ತಜ್ಞರು",
+    "Eye Specialist": "ಕಣ್ಣಿನ ತಜ್ಞರು",
+    "Dental": "ದಂತ ವೈದ್ಯರು",
+    "Doctor": "ವೈದ್ಯರು",
+}
+KN_STATUS = {
+    "Available": "ಲಭ್ಯವಿದೆ", "Busy": "ಬ್ಯುಸಿ", "On Leave": "ಇಂದು ರಜೆ",
+    "waiting": "ಕಾಯುತ್ತಿದ್ದಾರೆ", "serving": "ಈಗ ನೋಡುತ್ತಿದ್ದಾರೆ",
+    "done": "ಮುಗಿದಿದೆ", "absent": "ಗೈರುಹಾಜರು", "cancelled": "ರದ್ದಾಗಿದೆ",
+}
+KN_REPORT_TITLE = {
+    "Blood Test": "ರಕ್ತ ಪರೀಕ್ಷೆ", "Blood Test Report": "ರಕ್ತ ಪರೀಕ್ಷೆ ವರದಿ",
+    "X-Ray": "ಎಕ್ಸ್-ರೇ", "X-Ray Report": "ಎಕ್ಸ್-ರೇ ವರದಿ",
+    "Scan": "ಸ್ಕ್ಯಾನ್", "Prescription": "ಔಷಧಿ ಚೀಟಿ", "Other": "ಇತರೆ",
+}
+
+def _kn_attr(kn):
+    return f" data-kn-text='{html.escape(kn, quote=True)}'" if kn else ""
+
+def specialty_html(spec):
+    spec = (spec or "").strip()
+    if not spec:
+        return ""
+    return f"<span{_kn_attr(KN_SPECIALTY.get(spec, ''))}>{html.escape(spec)}</span>"
+
+def doctor_label_html(d):
+    if not d:
+        return "<span data-kn-text='ವೈದ್ಯರು'>Doctor</span>"
+    name = d.get("doctor_name") or d.get("name") or "Doctor"
+    spec = d.get("doctor_specialty") or d.get("specialty") or ""
+    name_html = (f"<span data-kn-text='ವೈದ್ಯರು'>Doctor</span>" if name == "Doctor"
+                 else html.escape(name))
+    return f"{name_html} - {specialty_html(spec)}" if spec else name_html
+
+def status_html(status):
+    status = str(status or "")
+    return f"<span{_kn_attr(KN_STATUS.get(status, ''))}>{html.escape(status)}</span>"
+
+def report_title_html(title):
+    title = str(title or "")
+    return f"<span{_kn_attr(KN_REPORT_TITLE.get(title, ''))}>{html.escape(title)}</span>"
+
+def time_html(text):
+    text = str(text or "")
+    kn = text.replace(" AM", " ಪೂರ್ವಾಹ್ನ").replace(" PM", " ಅಪರಾಹ್ನ")
+    return f"<span{_kn_attr(kn if kn != text else '')}>{html.escape(text)}</span>"
+
+def timing_kn(timing):
+    return (timing.replace("Open ", "ತೆರೆದಿದೆ ").replace("Opens ", "ತೆರೆಯುತ್ತದೆ ")
+            .replace("Closes ", "ಮುಚ್ಚುತ್ತದೆ ")
+            .replace(" AM", " ಪೂರ್ವಾಹ್ನ").replace(" PM", " ಅಪರಾಹ್ನ"))
+
 DEMO_HOSPITAL_NAME = "City Care Clinic"
 DEMO_HOSPITAL_SLUG = "city-care-clinic"
 DEMO_HOSPITAL_AREA = "Indiranagar, Bengaluru"
@@ -1603,8 +1661,15 @@ card.addEventListener('pointerleave',function(){card.style.transform=''})});
 JS_ALERT = """<script>
 // iPhone: WebAudio beeps are silenced by the silent switch, so the chime is a
 // generated WAV played through an HTMLAudio (media) element instead.
-let soundOn=false,muted=false,alerted=false,chimeAudio=null;
-function setState(t){let el=document.getElementById('soundstate');if(el)el.textContent=t}
+let soundOn=false,muted=false,alerted=false,chimeAudio=null,soundStateKey='off';
+const SOUND_TXT={off:['Sound off','ಶಬ್ದ ಆಫ್ ಆಗಿದೆ'],
+on:['Sound alert on','ಶಬ್ದ ಎಚ್ಚರಿಕೆ ಆನ್ ಆಗಿದೆ'],
+muted:['Sound muted','ಶಬ್ದ ಮ್ಯೂಟ್ ಆಗಿದೆ'],
+blocked:['Sound blocked - tap Enable sound again','ಶಬ್ದ ತಡೆಯಾಗಿದೆ - ಮತ್ತೆ ಶಬ್ದ ಆನ್ ಮಾಡಿ ಟ್ಯಾಪ್ ಮಾಡಿ']};
+function setState(k){soundStateKey=k;window.clinicRenderSoundState()}
+window.clinicRenderSoundState=function(){let el=document.getElementById('soundstate');
+  if(el){let t=SOUND_TXT[soundStateKey]||SOUND_TXT.off;
+    el.textContent=window.clinicLang==='kn'?t[1]:t[0]}};
 function chimeURI(){ // 3-note WAV (660/880/990 Hz) built in-page, no external file
   let rate=8000,notes=[660,880,990],per=Math.floor(rate*.22),n=per*notes.length;
   let buf=new ArrayBuffer(44+n*2),v=new DataView(buf);
@@ -1622,23 +1687,24 @@ function chimeURI(){ // 3-note WAV (660/880/990 Hz) built in-page, no external f
 function getAudio(){if(!chimeAudio){chimeAudio=new Audio(chimeURI());chimeAudio.preload='auto';chimeAudio.volume=1}return chimeAudio}
 function playChime(){try{let a=getAudio();a.pause();a.currentTime=0;
   let p=a.play(); // called synchronously inside the tap so iPhone allows it
-  if(p&&p.catch)p.catch(()=>setState('Sound blocked - tap Enable sound again'));
-  return true}catch(e){setState('Sound blocked - tap Enable sound again');return false}}
-function voice(){try{let u=new SpeechSynthesisUtterance('Your token is near. Please leave home now.');
-  u.lang='en-IN';u.rate=.95;u.volume=1;
-  let vs=speechSynthesis.getVoices().filter(x=>x.lang&&x.lang.toLowerCase().indexOf('en-in')===0);
+  if(p&&p.catch)p.catch(()=>setState('blocked'));
+  return true}catch(e){setState('blocked');return false}}
+function voice(){try{let kn=window.clinicLang==='kn';
+  let u=new SpeechSynthesisUtterance(kn?'ನಿಮ್ಮ ಟೋಕನ್ ಹತ್ತಿರವಾಗಿದೆ. ದಯವಿಟ್ಟು ಈಗ ಮನೆಯಿಂದ ಹೊರಡಿ.':'Your token is near. Please leave home now.');
+  u.lang=kn?'kn-IN':'en-IN';u.rate=.95;u.volume=1;
+  let vs=speechSynthesis.getVoices().filter(x=>x.lang&&x.lang.toLowerCase().indexOf(kn?'kn':'en-in')===0);
   if(vs.length)u.voice=vs[0];
   speechSynthesis.cancel();speechSynthesis.resume();speechSynthesis.speak(u)}catch(e){}}
 function fireAlert(){if(muted)return;playChime();
   if(navigator.vibrate)navigator.vibrate([300,150,300]); // Android; iPhone has no vibration API
   setTimeout(()=>{if(!muted)voice()},750)} // voice right after the chime
-function enableSound(){soundOn=true;muted=false;setState('Sound alert on');fireAlert()}
-function testSound(){soundOn=true;muted=false;setState('Sound alert on');fireAlert()}
+function enableSound(){soundOn=true;muted=false;setState('on');fireAlert()}
+function testSound(){soundOn=true;muted=false;setState('on');fireAlert()}
 function muteSound(){muted=true;soundOn=false;
   try{if(chimeAudio)chimeAudio.pause()}catch(e){}
   try{speechSynthesis.cancel()}catch(e){}
   if(navigator.vibrate)navigator.vibrate(0);
-  setState('Sound muted')}
+  setState('muted')}
 setInterval(()=>{let el=document.getElementById('comenow');if(el&&soundOn&&!muted&&!alerted){alerted=true;fireAlert()}},5000);
 setTimeout(()=>location.reload(),60000);
 </script>"""
@@ -1650,46 +1716,67 @@ JS_LOCATION = """<script>
 function haversineKm(lat1,lon1,lat2,lon2){let r=Math.PI/180;
   let a=Math.sin((lat2-lat1)*r/2)**2+Math.cos(lat1*r)*Math.cos(lat2*r)*Math.sin((lon2-lon1)*r/2)**2;
   return 6371*2*Math.asin(Math.min(1,Math.sqrt(a)))}
-function setLocStatus(id,text){let el=document.getElementById(id);if(el)el.textContent=text}
+function ct(en,kn,vars){return window.clinicText?window.clinicText(en,kn,vars):
+  (function(t){if(vars)Object.keys(vars).forEach(function(k){t=t.split('{'+k+'}').join(vars[k])});return t})(en)}
+var _locStatus=null;
+function setLocStatus(id,en,kn,vars){_locStatus={id:id,en:en,kn:kn||en,vars:vars};
+  let el=document.getElementById(id);if(el){el.removeAttribute('data-i18n');el.textContent=ct(en,kn||en,vars)}}
 function leaveHomeText(travel){
   let sel=document.querySelector('.docchip input[name=doctor_id]:checked');
   let wait=sel?parseFloat(sel.dataset.wait||'0'):0;
   let leave=new Date(Date.now()+(wait-travel)*60000);
-  if(wait-travel<=0)return 'Leave home now';
-  return 'Leave home by '+leave.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}
+  if(wait-travel<=0)return ct('Leave home now','ಈಗ ಮನೆಯಿಂದ ಹೊರಡಿ');
+  let t=leave.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'});
+  if(window.clinicLang==='kn')t=t.replace(/\\bAM\\b/i,'ಪೂರ್ವಾಹ್ನ').replace(/\\bPM\\b/i,'ಅಪರಾಹ್ನ');
+  return ct('Leave home by {t}','{t} ಒಳಗೆ ಮನೆಯಿಂದ ಹೊರಡಿ',{t:t})}
 function refreshEstimate(travel){
   window.clinicTravelMins=travel;
   if(window.updateBookEstimate)window.updateBookEstimate()}
-function showExactLocation(lat,lng,accuracy,shown,travel){
-  let card=document.getElementById('exact-location');if(!card)return;
-  // Show the card immediately on GPS success, before address lookup finishes.
-  card.hidden=false;card.removeAttribute('hidden');card.classList.add('show');
-  card.style.display='block';
+var _exactState=null;
+function paintExact(){
+  let st=_exactState;if(!st)return;
   let addr=document.getElementById('exact-address');
   let area=document.getElementById('exact-area');
   let coords=document.getElementById('exact-coords');
   let meta=document.getElementById('exact-meta');
   let maps=document.getElementById('exact-maps');
+  if(addr)addr.textContent=st.addrText;
+  if(area)area.textContent=ct(st.areaEn,st.areaKn);
+  if(coords)coords.textContent=st.coordText+
+    (st.accuracy?ct(' · accuracy ±{a} m',' · ನಿಖರತೆ ±{a} ಮೀ',{a:Math.round(st.accuracy)}):'')+
+    ct(' · Only distance is saved with your token, not your exact location.',
+       ' · ನಿಮ್ಮ ಟೋಕನ್ ಜೊತೆ ದೂರ ಮಾತ್ರ ಉಳಿಯುತ್ತದೆ, ನಿಖರ ಸ್ಥಳ ಅಲ್ಲ.');
+  if(meta)meta.textContent=(st.shown===null||st.shown===undefined)
+    ? ct('Hospital location not set — enter distance manually below.',
+         'ಆಸ್ಪತ್ರೆ ಸ್ಥಳ ಹೊಂದಿಸಿಲ್ಲ — ಕೆಳಗೆ ದೂರವನ್ನು ಕೈಯಿಂದ ನಮೂದಿಸಿ.')
+    : ct('{km} km from hospital · travel approx {mins} mins · {leave}',
+         'ಆಸ್ಪತ್ರೆಯಿಂದ {km} ಕಿ.ಮೀ. · ಅಂದಾಜು ಪ್ರಯಾಣ {mins} ನಿಮಿಷ · {leave}',
+         {km:st.shown,mins:st.travel,leave:leaveHomeText(st.travel)});
+  if(maps){maps.href='https://www.google.com/maps?q='+st.lat+','+st.lng;
+    maps.textContent=ct('Open in Maps ›','ನಕ್ಷೆಯಲ್ಲಿ ತೆರೆಯಿರಿ ›')}}
+window.clinicRenderLocation=function(){
+  if(_locStatus)setLocStatus(_locStatus.id,_locStatus.en,_locStatus.kn,_locStatus.vars);
+  paintExact()};
+function showExactLocation(lat,lng,accuracy,shown,travel){
+  let card=document.getElementById('exact-location');if(!card)return;
+  // Show the card immediately on GPS success, before address lookup finishes.
+  card.hidden=false;card.removeAttribute('hidden');card.classList.add('show');
+  card.style.display='block';
   let coordText=lat.toFixed(6)+', '+lng.toFixed(6);
-  if(addr)addr.textContent=coordText;
-  if(area)area.textContent='Finding your address...';
-  if(coords)coords.textContent=coordText+
-    (accuracy?' · accuracy ±'+Math.round(accuracy)+' m':'')+
-    ' · Only distance is saved with your token, not your exact location.';
-  if(meta)meta.textContent=(shown===null||shown===undefined)
-    ? 'Hospital location not set — enter distance manually below.'
-    : shown+' km from hospital · travel approx '+travel+
-      ' mins · '+leaveHomeText(travel);
-  if(maps){maps.href='https://www.google.com/maps?q='+lat+','+lng;
-    maps.textContent='Open in Maps ›'}
+  _exactState={lat:lat,lng:lng,accuracy:accuracy,shown:shown,travel:travel,
+    coordText:coordText,addrText:coordText,
+    areaEn:'Finding your address...',areaKn:'ನಿಮ್ಮ ವಿಳಾಸ ಹುಡುಕುತ್ತಿದೆ...'};
+  paintExact();
   try{card.scrollIntoView({behavior:'smooth',block:'nearest'})}catch(e){}
   // Reverse geocode in the browser (OpenStreetMap Nominatim, no key needed).
   let url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat='+
     encodeURIComponent(lat)+'&lon='+encodeURIComponent(lng)+'&zoom=18&addressdetails=1';
   let done=false;
   let fail=function(){if(done)return;done=true;
-    if(addr)addr.textContent=coordText;
-    if(area)area.textContent='Address lookup failed — exact coordinates shown above.'};
+    _exactState.addrText=coordText;
+    _exactState.areaEn='Address lookup failed — exact coordinates shown above.';
+    _exactState.areaKn='ವಿಳಾಸ ಸಿಗಲಿಲ್ಲ — ನಿಖರ ನಿರ್ದೇಶಾಂಕಗಳು ಮೇಲೆ ತೋರಿಸಿವೆ.';
+    paintExact()};
   if(!window.fetch){fail();return}
   let timer=setTimeout(fail,9000);
   fetch(url,{headers:{'Accept':'application/json'}}).then(function(r){
@@ -1699,8 +1786,10 @@ function showExactLocation(lat,lng,accuracy,shown,travel){
     let areaText=[a.suburb||a.neighbourhood||a.village||a.city_district||'',
       a.city||a.town||a.county||'',a.state||'',a.postcode||'']
       .filter(Boolean).join(', ');
-    if(addr)addr.textContent=(d&&d.display_name)||areaText||coordText;
-    if(area)area.textContent=areaText||'Exact location found';
+    _exactState.addrText=(d&&d.display_name)||areaText||coordText;
+    _exactState.areaEn=areaText||'Exact location found';
+    _exactState.areaKn=areaText||'ನಿಖರ ಸ್ಥಳ ಸಿಕ್ಕಿದೆ';
+    paintExact();
   }).catch(function(){clearTimeout(timer);fail()})}
 function openManualDistance(){
   let d=document.getElementById('manual-distance');if(d)d.open=true}
@@ -1708,14 +1797,14 @@ function allowPatientLocation(hospitalLat,hospitalLng){
   // Exact location always shows after Allow, even if the hospital has not
   // set its own coordinates yet (distance then falls back to manual entry).
   if(!navigator.geolocation){
-    openManualDistance();setLocStatus('location-status','Location not available. Enter distance manually below.');return}
-  setLocStatus('location-status','Finding your exact location...');
+    openManualDistance();setLocStatus('location-status','Location not available. Enter distance manually below.','ಸ್ಥಳ ಸಿಗುತ್ತಿಲ್ಲ. ಕೆಳಗೆ ದೂರವನ್ನು ಕೈಯಿಂದ ನಮೂದಿಸಿ.');return}
+  setLocStatus('location-status','Finding your exact location...','ನಿಮ್ಮ ನಿಖರ ಸ್ಥಳ ಹುಡುಕುತ್ತಿದೆ...');
   navigator.geolocation.getCurrentPosition(function(pos){
     let lat=pos.coords.latitude,lng=pos.coords.longitude;
     if(hospitalLat===null||hospitalLng===null){
       showExactLocation(lat,lng,pos.coords.accuracy,null,null);
       openManualDistance();
-      setLocStatus('location-status','📍 Exact location found below. Hospital location not set, enter distance manually below.');
+      setLocStatus('location-status','📍 Exact location found below. Hospital location not set, enter distance manually below.','📍 ನಿಖರ ಸ್ಥಳ ಕೆಳಗೆ ಸಿಕ್ಕಿದೆ. ಆಸ್ಪತ್ರೆ ಸ್ಥಳ ಹೊಂದಿಸಿಲ್ಲ, ಕೆಳಗೆ ದೂರವನ್ನು ಕೈಯಿಂದ ನಮೂದಿಸಿ.');
       return}
     let km=haversineKm(lat,lng,hospitalLat,hospitalLng);
     let shown=Math.round(km*10)/10, travel=Math.max(1,Math.round(shown*3));
@@ -1723,13 +1812,13 @@ function allowPatientLocation(hospitalLat,hospitalLng){
     let travelInput=document.getElementById('travel_mins');
     if(travelInput)travelInput.value=travel;
     showExactLocation(lat,lng,pos.coords.accuracy,shown,travel);
-    setLocStatus('location-status','📍 Exact location found below. You are '+shown+' km from hospital, travel approx '+travel+' mins');
+    setLocStatus('location-status','📍 Exact location found below. You are {km} km from hospital, travel approx {mins} mins','📍 ನಿಖರ ಸ್ಥಳ ಕೆಳಗೆ ಸಿಕ್ಕಿದೆ. ನೀವು ಆಸ್ಪತ್ರೆಯಿಂದ {km} ಕಿ.ಮೀ. ದೂರದಲ್ಲಿದ್ದೀರಿ, ಅಂದಾಜು ಪ್ರಯಾಣ {mins} ನಿಮಿಷ',{km:shown,mins:travel});
     refreshEstimate(travel);
   },function(){
     let card=document.getElementById('exact-location');
     if(card){card.hidden=true;card.classList.remove('show');card.style.display='none'}
     openManualDistance();
-    setLocStatus('location-status','Location not allowed. Enter distance manually below.');
+    setLocStatus('location-status','Location not allowed. Enter distance manually below.','ಸ್ಥಳ ಅನುಮತಿ ಇಲ್ಲ. ಕೆಳಗೆ ದೂರವನ್ನು ಕೈಯಿಂದ ನಮೂದಿಸಿ.');
   },{timeout:10000,maximumAge:0,enableHighAccuracy:true})}
 function useHospitalLocation(){
   if(!navigator.geolocation){
@@ -1747,7 +1836,7 @@ function setDistance(km){km=parseFloat(km);if(!(km>=0))return;
   let travel=Math.max(1,Math.round(km*3));
   let travelInput=document.getElementById('travel_mins');
   if(travelInput)travelInput.value=travel;
-  setLocStatus('location-status','Manual distance '+km+' km, travel approx '+travel+' mins');
+  setLocStatus('location-status','Manual distance {km} km, travel approx {mins} mins','ಕೈಯಿಂದ ನಮೂದಿಸಿದ ದೂರ {km} ಕಿ.ಮೀ., ಅಂದಾಜು ಪ್ರಯಾಣ {mins} ನಿಮಿಷ',{km:km,mins:travel});
   refreshEstimate(travel)}
 </script>"""
 
@@ -1765,7 +1854,7 @@ function cleanMobile(v){var d=String(v||'').replace(/\\D/g,'');
   return d.slice(0,10)}
 function checkMobile(){if(!phoneEl)return;
   phoneEl.setCustomValidity(/^[6-9][0-9]{9}$/.test(phoneEl.value)?'':
-    'Enter 10 digit mobile number')}
+    (window.clinicLang==='kn'?'10 ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ ನಮೂದಿಸಿ':'Enter 10 digit mobile number'))}
 if(phoneEl){
   phoneEl.addEventListener('beforeinput',function(e){
     if(e.data&&e.data.length===1&&/\\D/.test(e.data))e.preventDefault()});
@@ -1789,8 +1878,9 @@ function update(){var sel=form.querySelector('.docchip input[name=doctor_id]:che
   var estEl=document.getElementById('book-estimate');
   if(sel&&estEl){var leave='';
     if(window.clinicTravelMins&&window.leaveHomeText)leave=' \u00b7 '+window.leaveHomeText(window.clinicTravelMins);
-    estEl.innerHTML='<b>Next token ~'+sel.dataset.next+'</b>'+sel.dataset.doctor+
-    ' \u00b7 wait ~'+sel.dataset.wait+' mins'+leave}}
+    var kn=window.clinicLang==='kn';
+    estEl.innerHTML='<b>'+(kn?'ಮುಂದಿನ ಟೋಕನ್ ~':'Next token ~')+sel.dataset.next+'</b>'+sel.dataset.doctor+
+    ' \u00b7 '+(kn?'ಕಾಯುವಿಕೆ ~':'wait ~')+sel.dataset.wait+(kn?' ನಿಮಿಷ':' mins')+leave}}
 chips().forEach(function(r){r.addEventListener('change',update)});
 form.addEventListener('submit',function(){checkMobile()});
 window.updateBookEstimate=update;
@@ -1814,9 +1904,10 @@ def page(title, body, mode, role="landing", path="/", hospital_slug=None):
     other_label = "Live clinic" if mode == "demo" else "Demo"
     if role == "patient":
         slug_q = f"&hospital={hospital_slug}" if hospital_slug else ""
-        nav = (f'<nav><a class="btn btn2" href="/?mode={mode}">Home</a>'
-               f'<a class="btn" href="/patient?mode={mode}{slug_q}">Patient</a>'
-               f'<a class="btn btn2" href="/patient?mode={other}">{other_label}</a></nav>')
+        other_key = "liveClinic" if mode == "demo" else "demo"
+        nav = (f'<nav><a class="btn btn2" href="/?mode={mode}" data-i18n="home">Home</a>'
+               f'<a class="btn" href="/patient?mode={mode}{slug_q}" data-i18n="patientNav">Patient</a>'
+               f'<a class="btn btn2" href="/patient?mode={other}" data-i18n="{other_key}">{other_label}</a></nav>')
     elif role == "hospital":
         nav = (f'<nav><a class="btn btn2" href="/?mode={mode}">Home</a>'
                f'<a class="btn{" btn2" if path != "/reception" else ""}" href="/reception?mode={mode}">Reception</a>'
@@ -1831,10 +1922,10 @@ def page(title, body, mode, role="landing", path="/", hospital_slug=None):
     hosp_top = ""
     if role == "patient" or (role == "landing" and path == "/"):
         hosp_top = (f'<a class="btn hosp-login-top" href="/hospital/login?mode={mode}" '
-                    f'aria-label="Hospital Login">🏥 Hospital Login</a>')
+                    f'aria-label="Hospital Login" data-i18n="hospitalLogin">🏥 Hospital Login</a>')
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{CSS}</style></head>
-<body><div class="blobs" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div><div class="wrap"><header><div class="logo">+</div><div class="headtxt"><h1>Clinic Token Queue</h1><div class="subtitle">Wait at home, come when your turn</div></div>{hosp_top}</header>
+<body><div class="blobs" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div><div class="wrap"><header><div class="logo">+</div><div class="headtxt"><h1 data-i18n="brand">Clinic Token Queue</h1><div class="subtitle" data-i18n="subtitle">Wait at home, come when your turn</div></div>{hosp_top}</header>
 {nav}
 {body}</div></body></html>"""
 
@@ -1957,12 +2048,13 @@ def hospital_banner(hospital):
         return ""
     area = f" · {html.escape(hospital['area'])}" if hospital.get("area") else ""
     timing = hospital_timing(hospital)
-    timing_html = f"<div class='small'>🕘 {html.escape(timing)}</div>" if timing else ""
+    timing_html = (f"<div class='small'>🕘 <span{_kn_attr(timing_kn(timing))}>"
+                   f"{html.escape(timing)}</span></div>") if timing else ""
     address_html = ""
     if hospital.get("address") or hospital.get("maps_url"):
         address = html.escape(hospital.get("address") or "")
         maps = (f" <a href='{html.escape(hospital['maps_url'], quote=True)}' "
-                f"target='_blank' rel='noopener'>📍 Maps</a>") if hospital.get("maps_url") else ""
+                f"target='_blank' rel='noopener' data-i18n='maps'>📍 Maps</a>") if hospital.get("maps_url") else ""
         address_html = f"<div class='small'>{address}{maps}</div>"
     phone_html = (f"<div class='small'>📞 {html.escape(hospital['phone'])}</div>"
                   if hospital.get("phone") else "")
@@ -1970,7 +2062,7 @@ def hospital_banner(hospital):
     if details:
         return (f"<details class='card hospcompact'><summary>"
                 f"<span class='hospname'>🏥 {html.escape(hospital['hospital_name'])}{area}</span>"
-                f"<span class='more'>Details ›</span></summary>"
+                f"<span class='more' data-i18n='details'>Details ›</span></summary>"
                 f"<div class='hospdetails'>{details}</div></details>")
     return (f"<div class='card hospcompact'><div class='hospname'>"
             f"🏥 {html.escape(hospital['hospital_name'])}{area}</div></div>")
@@ -2035,10 +2127,15 @@ def landing_body(mode):
 <p class="small" style="text-align:center">{note}</p>{JS_TILT}{bottom_nav(mode, on_patient=False)}"""
 
 def account_banner(mode, label):
+    if label.startswith("Hello "):
+        label_html = (f"<span data-kn-text='ಹಲೋ'>Hello</span> "
+                      f"{html.escape(label[6:])}")
+    else:
+        label_html = html.escape(label)
     return (f"<div class='card'><div class='row' style='border:0;padding:0'>"
-            f"<b>{html.escape(label)}</b>"
+            f"<b>{label_html}</b>"
             f"<form method='post' action='/logout'><input type='hidden' name='mode' value='{mode}'>"
-            f"<button class='btn2'>Logout</button></form></div></div>")
+            f"<button class='btn2' data-i18n='logout'>Logout</button></form></div></div>")
 
 def auth_body(role, kind, mode, msg="", values=None, hospital=None):
     """kind: login|signup. Compact phone-first form; mode preserved."""
@@ -2108,7 +2205,11 @@ def doctor_options(docs, selected_id=None, disable_leave=False):
         leave = doctor_on_leave(d)
         dis = " disabled" if leave and disable_leave else ""
         suffix = " · On Leave" if leave else " · Available"
-        out += (f'<option value="{d["id"]}"{sel}{dis}>'
+        kn_label = d["name"]
+        if d.get("specialty"):
+            kn_label += " - " + KN_SPECIALTY.get(d["specialty"], d["specialty"])
+        kn_label += " · " + ("ಇಂದು ರಜೆ" if leave else "ಲಭ್ಯವಿದೆ")
+        out += (f'<option value="{d["id"]}"{sel}{dis}{_kn_attr(kn_label)}>'
                 f'{html.escape(doctor_label(d) + suffix)}</option>')
     return out
 
@@ -2189,9 +2290,17 @@ if(panels.length){
   showTab(initial||'home',false)}
 try{localStorage.removeItem('clinicQuickBookV1')}catch(e){}
 var last=null;try{last=JSON.parse(localStorage.getItem('clinicLastToken')||'null')}catch(e){}
+window.clinicRenderLastToken=function(){
 var box=document.getElementById('my-last-token');
-if(box&&last&&last.token){box.innerHTML='<b>Token '+last.token+'</b> · '+(last.doctor||'')+
-  (last.hospital?'<br><span class="small">'+last.hospital+'</span>':'')}
+if(box&&last&&last.token){
+  var kn=window.clinicLang==='kn';
+  var doc=last.doctor||'';
+  if(kn){doc=doc.replace('General Physician','ಸಾಮಾನ್ಯ ವೈದ್ಯರು')
+    .replace('Child Specialist','ಮಕ್ಕಳ ತಜ್ಞರು').replace('Skin Specialist','ಚರ್ಮ ತಜ್ಞರು')
+    .replace('Eye Specialist','ಕಣ್ಣಿನ ತಜ್ಞರು').replace('Dental','ದಂತ ವೈದ್ಯರು')}
+  box.innerHTML='<b>'+(kn?'ಟೋಕನ್':'Token')+' '+last.token+'</b> · '+doc+
+  (last.hospital?'<br><span class="small">'+last.hospital+'</span>':'')}};
+window.clinicRenderLastToken();
 }catch(e){}})();
 </script>"""
 
@@ -2225,21 +2334,89 @@ if(f&&st)f.addEventListener('change',function(){
 
 
 JS_LANG = """<script>
-// Kannada / English toggle (patient side). Choice remembered on this phone.
+// Kannada / English toggle (patient side, all tabs). Choice remembered.
+// Names, numbers, hospital name and custom entered text stay as entered;
+// every label/button/placeholder/status/sentence below translates.
 var CLINIC_KN={home:'ಮುಖಪುಟ','my-tokens':'ನನ್ನ ಟೋಕನ್',appointments:'ಅಪಾಯಿಂಟ್ಮೆಂಟ್',profile:'ಪ್ರೊಫೈಲ್',
+brand:'ಕ್ಲಿನಿಕ್ ಟೋಕನ್ ಸರದಿ',subtitle:'ಮನೆಯಲ್ಲಿ ಕಾಯಿರಿ, ನಿಮ್ಮ ಸರದಿ ಬಂದಾಗ ಬನ್ನಿ',
+hospitalLogin:'🏥 ಆಸ್ಪತ್ರೆ ಲಾಗಿನ್',patientNav:'ರೋಗಿ',demo:'ಡೆಮೊ',liveClinic:'ಲೈವ್ ಕ್ಲಿನಿಕ್',
+details:'ವಿವರಗಳು ›',maps:'📍 ನಕ್ಷೆ',logout:'ಲಾಗ್ ಔಟ್',
 nowServing:'ಈಗಿನ ಟೋಕನ್',live:'ಲೈವ್',waiting:'ಕಾಯುತ್ತಿರುವವರು',personQueue:'ಸರದಿಯಲ್ಲಿ ಇದ್ದಾರೆ',
 nextToken:'ಮುಂದಿನ ಟೋಕನ್',getReady:'ಸಿದ್ಧರಾಗಿ',selectDoctor:'ವೈದ್ಯರನ್ನು ಆಯ್ಕೆಮಾಡಿ',seeAll:'ಎಲ್ಲಾ ನೋಡಿ ›',
 showLess:'ಕಡಿಮೆ ತೋರಿಸಿ ‹',quickBook:'⚡ ಬೇಗ ಬುಕ್ ಮಾಡಿ',bookHome:'ಮನೆಯಿಂದ ಟೋಕನ್ ಬುಕ್ ಮಾಡಿ · ಲಾಗಿನ್ ಇಲ್ಲ',
 name:'ಹೆಸರು *',mobile:'ಮೊಬೈಲ್ *',email:'ದೃಢೀಕರಣಕ್ಕಾಗಿ ಇಮೇಲ್',allowLoc:'📍 ನನ್ನ ಸ್ಥಳ ಅನುಮತಿಸಿ',
+namePlain:'ಹೆಸರು',mobilePlain:'ಮೊಬೈಲ್',emailPlain:'ಇಮೇಲ್',hospitalPlain:'ಆಸ್ಪತ್ರೆ',
+notGiven:'ಕೊಟ್ಟಿಲ್ಲ',bookFirst:'ಮೊದಲು ಟೋಕನ್ ಬುಕ್ ಮಾಡಿ',
+noLoginDetails:'ರೋಗಿ ಲಾಗಿನ್ ಇಲ್ಲ. ಟೋಕನ್ ಬುಕ್ ಮಾಡಿದ ನಂತರ ಮಾತ್ರ ನಿಮ್ಮ ವಿವರಗಳು ಇಲ್ಲಿ ಕಾಣುತ್ತವೆ.',
+viewDownloadReports:'ನಿಮ್ಮ ವರದಿಗಳನ್ನು ನೋಡಿ ಅಥವಾ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ',
 bookToken:'ಟೋಕನ್ ಬುಕ್ ಮಾಡಿ ›',doctorQueue:'🩺 ವೈದ್ಯರ ಸರದಿ',allDoctors:'ಅಪಾಯಿಂಟ್ಮೆಂಟ್ · ಎಲ್ಲಾ ವೈದ್ಯರು',
 reports:'📄 ವರದಿಗಳು',myReports:'ನನ್ನ ವರದಿಗಳು',uploadReport:'ವರದಿ ಅಪ್ಲೋಡ್ ಮಾಡಿ ›',
 showReports:'ನನ್ನ ವರದಿಗಳು ತೋರಿಸಿ',reportTitle:'ವರದಿಯ ಶೀರ್ಷಿಕೆ *',reportDate:'ವರದಿಯ ದಿನಾಂಕ',
-reportFile:'ವರದಿ ಫೋಟೋ / PDF *',myMobile:'ನನ್ನ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ',yourBooked:'ನಿಮ್ಮ ಬುಕ್ ಮಾಡಿದ ಟೋಕನ್',
+reportFile:'ವರದಿ ಫೋಟೋ / ಪಿಡಿಎಫ್ *',myMobile:'ನನ್ನ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ',yourBooked:'ನಿಮ್ಮ ಬುಕ್ ಮಾಡಿದ ಟೋಕನ್',
 trackToken:'ಟೋಕನ್ ಟ್ರ್ಯಾಕ್ ಮಾಡಿ',thisBooking:'ಈ ಬುಕಿಂಗ್',available:'ಲಭ್ಯವಿದೆ',busy:'ಬ್ಯುಸಿ',onLeave:'ಇಂದು ರಜೆ',
 yourToken:'ನಿಮ್ಮ ಟೋಕನ್',hospital:'ಆಸ್ಪತ್ರೆ:',doctor:'ವೈದ್ಯರು:',ahead:'ನಿಮಗಿಂತ ಮುಂದೆ ರೋಗಿಗಳು:',
 approxTurn:'ಅಂದಾಜು ನಿಮ್ಮ ಸರದಿ:',leaveHome:'ದಯವಿಟ್ಟು ಮನೆಯಿಂದ ಹೊರಡಿ:',cancelToken:'ಟೋಕನ್ ರದ್ದುಮಾಡಿ',
 enableSound:'ಶಬ್ದ ಆನ್ ಮಾಡಿ',testSound:'ಶಬ್ದ ಪರೀಕ್ಷಿಸಿ',mute:'ಮ್ಯೂಟ್',distance:'ದೂರ:',
-comeNow:'ದಯವಿಟ್ಟು ಈಗ ಬನ್ನಿ'};
+comeNow:'ದಯವಿಟ್ಟು ಈಗ ಬನ್ನಿ',token:'ಟೋಕನ್',consultation:'ಪರೀಕ್ಷೆ',
+liveQueueDemo:'ಲೈವ್ ಸರದಿ · ಡೆಮೊ ಮಾದರಿ ಸರದಿ',liveQueueClinic:'ಲೈವ್ ಸರದಿ · ಲೈವ್ ಕ್ಲಿನಿಕ್',
+notStarted:'ಇನ್ನೂ ಆರಂಭವಾಗಿಲ್ಲ',nowWord:'ಈಗ',waitingWord:'ಕಾಯುವಿಕೆ',
+yourNamePh:'ನಿಮ್ಮ ಹೆಸರು',mobilePh:'10 ಅಂಕಿಯ ಮೊಬೈಲ್',emailPh:'ಇಮೇಲ್ ವಿಳಾಸ',
+tokenNumberPh:'ಟೋಕನ್ ಸಂಖ್ಯೆ',autoPh:'ಸ್ವಯಂ',enterMobileTitle:'10 ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ ನಮೂದಿಸಿ',
+locationHint:'ಒಂದು ಟ್ಯಾಪ್ — ಲೈವ್ ಸ್ಥಳ ನಿಮ್ಮ ನಿಖರ ವಿಳಾಸ + ದೂರವನ್ನು ಸ್ವಯಂ ತೋರಿಸುತ್ತದೆ.',
+exactLocation:'📍 ನಿಮ್ಮ ನಿಖರ ಸ್ಥಳ',openMaps:'ನಕ್ಷೆಯಲ್ಲಿ ತೆರೆಯಿರಿ ›',
+changeDistance:'ದೂರ ಬದಲಾಯಿಸಿ',
+manualDistanceHint:'ಲೈವ್ ಸ್ಥಳ ಅನುಮತಿ ಇಲ್ಲದಿದ್ದರೆ ಅಥವಾ ತಪ್ಪಾಗಿದ್ದರೆ ಮಾತ್ರ, ದೂರವನ್ನು ಕೈಯಿಂದ ನಮೂದಿಸಿ.',
+distanceKm:'ದೂರ ಕಿ.ಮೀ.',travelMinsOptional:'ಪ್ರಯಾಣ ನಿಮಿಷಗಳು (ಐಚ್ಛಿಕ)',
+noTokenPhone:'ಈ ಫೋನ್‌ನಲ್ಲಿ ಇನ್ನೂ ಟೋಕನ್ ಬುಕ್ ಆಗಿಲ್ಲ. ಮುಖಪುಟದಲ್ಲಿ ಬುಕ್ ಮಾಡಿ, ನಿಮ್ಮ ಟೋಕನ್ ಇಲ್ಲಿ ಕಾಣುತ್ತದೆ.',
+track:'ಟ್ರ್ಯಾಕ್ ಮಾಡಿ',selectHospital:'ಆಸ್ಪತ್ರೆ ಆಯ್ಕೆಮಾಡಿ',bookHere:'ಇಲ್ಲಿ ಬುಕ್ ಮಾಡಿ',
+noHospitalYet:'ಇನ್ನೂ ಆಸ್ಪತ್ರೆ ನೋಂದಣಿಯಾಗಿಲ್ಲ',
+hospitalSignupFirst:'ಆಸ್ಪತ್ರೆ ಮೊದಲು ಸೈನ್ ಅಪ್ ಮಾಡಬೇಕು. ನಂತರ ರೋಗಿಗಳು ಇಲ್ಲಿ ಬುಕ್ ಮಾಡಬಹುದು.',
+travelApprox:'ಅಂದಾಜು ಪ್ರಯಾಣ:',mins:'ನಿಮಿಷ',km:'ಕಿ.ಮೀ.',
+soundOff:'ಶಬ್ದ ಆಫ್ ಆಗಿದೆ',
+vibrationNote:'ಆಂಡ್ರಾಯ್ಡ್‌ನಲ್ಲಿ ಕಂಪನ ಕೆಲಸ ಮಾಡುತ್ತದೆ; ಐಫೋನ್‌ನಲ್ಲಿ ಶಬ್ದ + ಬ್ಯಾನರ್ ಬರುತ್ತದೆ.',
+previousHistory:'ಹಿಂದಿನ ಇತಿಹಾಸ · ನೋಡಿ / ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ',
+prescriptions:'💊 ಔಷಧಿ ಚೀಟಿಗಳು',previousVisits:'🗓 ಹಿಂದಿನ ಭೇಟಿಗಳು',
+noReports:'ಇನ್ನೂ ವರದಿಗಳಿಲ್ಲ.',noPrescriptions:'ಇನ್ನೂ ಔಷಧಿ ಚೀಟಿಗಳಿಲ್ಲ.',
+noVisits:'ಇನ್ನೂ ಹಿಂದಿನ ಭೇಟಿಗಳಿಲ್ಲ.',
+enterMobileReports:'ನಿಮ್ಮ ವರದಿಗಳು ಮತ್ತು ಹಿಂದಿನ ಭೇಟಿಗಳನ್ನು ನೋಡಲು ಕೆಳಗೆ ನಿಮ್ಮ ಮೊಬೈಲ್ ನಮೂದಿಸಿ.',
+view:'ನೋಡಿ',download:'ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ',tapOpen:'ತೆರೆಯಲು ಟ್ಯಾಪ್ ಮಾಡಿ',sample:'ಮಾದರಿ',
+photo:'ಫೋಟೋ',pdf:'ಪಿಡಿಎಫ್',kb:'ಕೆಬಿ',reportWord:'ವರದಿ',
+backReports:'‹ ವರದಿಗಳಿಗೆ ಹಿಂತಿರುಗಿ',dateLabel:'ದಿನಾಂಕ:',patientLabel:'ರೋಗಿ:',
+samplePatient:'ಮಾದರಿ ರೋಗಿ',demoWord:'ಡೆಮೊ',
+sampleDummyWarning:'ಮಾದರಿ ಡಮ್ಮಿ ವರದಿ ಮಾತ್ರ. ವೈದ್ಯಕೀಯ ಬಳಕೆಗೆ ಅಲ್ಲ.',
+sampleNotFound:'ಮಾದರಿ ವರದಿ ಸಿಗಲಿಲ್ಲ'};
+var CLINIC_KN_MSG={
+'Select hospital first':'ಮೊದಲು ಆಸ್ಪತ್ರೆ ಆಯ್ಕೆಮಾಡಿ',
+'Token booked. Add email next time for confirmation mail.':'ಟೋಕನ್ ಬುಕ್ ಆಗಿದೆ. ದೃಢೀಕರಣ ಇಮೇಲ್‌ಗಾಗಿ ಮುಂದಿನ ಬಾರಿ ಇಮೇಲ್ ಕೊಡಿ.',
+'Name is required':'ಹೆಸರು ಬೇಕು',
+'Enter 10 digit mobile number':'10 ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ ನಮೂದಿಸಿ',
+'Enter correct email':'ಸರಿಯಾದ ಇಮೇಲ್ ನಮೂದಿಸಿ',
+'Enter correct distance km':'ಸರಿಯಾದ ದೂರ ಕಿ.ಮೀ. ನಮೂದಿಸಿ',
+'Doctor not found for this hospital':'ಈ ಆಸ್ಪತ್ರೆಗೆ ಈ ವೈದ್ಯರು ಸಿಗಲಿಲ್ಲ',
+'Token not found today for this doctor':'ಈ ವೈದ್ಯರಿಗೆ ಇಂದು ಈ ಟೋಕನ್ ಸಿಗಲಿಲ್ಲ',
+'Token not found for this mobile number':'ಈ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಗೆ ಟೋಕನ್ ಸಿಗಲಿಲ್ಲ',
+'No email given':'ಇಮೇಲ್ ಕೊಟ್ಟಿಲ್ಲ'};
+var CLINIC_KN_STATUS={waiting:'ಕಾಯುತ್ತಿದ್ದಾರೆ',serving:'ಈಗ ನೋಡುತ್ತಿದ್ದಾರೆ',done:'ಮುಗಿದಿದೆ',
+absent:'ಗೈರುಹಾಜರು',cancelled:'ರದ್ದಾಗಿದೆ'};
+function clinicTranslateMsg(t){
+  if(CLINIC_KN_MSG[t])return CLINIC_KN_MSG[t];
+  var m;
+  if(m=t.match(/^Token (\\d+) cancelled\\. Queue updated\\.$/))
+    return 'ಟೋಕನ್ '+m[1]+' ರದ್ದಾಗಿದೆ. ಸರದಿ ನವೀಕರಿಸಲಾಗಿದೆ.';
+  if(m=t.match(/^Confirmation mail sent to (.+)$/))
+    return 'ದೃಢೀಕರಣ ಇಮೇಲ್ '+m[1]+' ಗೆ ಕಳುಹಿಸಲಾಗಿದೆ';
+  if(m=t.match(/^(.+) is on leave today\\. Please select another doctor\\.$/))
+    return m[1]+' ಇಂದು ರಜೆಯಲ್ಲಿದ್ದಾರೆ. ದಯವಿಟ್ಟು ಬೇರೆ ವೈದ್ಯರನ್ನು ಆಯ್ಕೆಮಾಡಿ.';
+  if(m=t.match(/^Token (\\d+) is (\\w+), cannot cancel now$/))
+    return 'ಟೋಕನ್ '+m[1]+' '+(CLINIC_KN_STATUS[m[2]]||m[2])+', ಈಗ ರದ್ದುಮಾಡಲು ಆಗುವುದಿಲ್ಲ';
+  if(m=t.match(/^Mail failed[^:]*:?(.*)$/))
+    return 'ಇಮೇಲ್ ಕಳುಹಿಸಲು ಆಗಲಿಲ್ಲ.'+(m[1]?' ವಿವರ:'+m[1]:'');
+  return t}
+function clinicText(en,kn,vars){
+  var t=(window.clinicLang==='kn')?kn:en;
+  if(vars)Object.keys(vars).forEach(function(k){t=t.split('{'+k+'}').join(vars[k])});
+  return t}
+window.clinicText=clinicText;
 function setClinicLang(lang){
   window.clinicLang=(lang==='kn')?'kn':'en';
   try{localStorage.setItem('clinicLang',window.clinicLang)}catch(e){}
@@ -2248,23 +2425,55 @@ function setClinicLang(lang){
     if(!el.dataset.enText)el.dataset.enText=el.textContent;
     var k=el.getAttribute('data-i18n');
     el.textContent=window.clinicLang==='kn'?(CLINIC_KN[k]||el.dataset.enText):el.dataset.enText});
+  document.querySelectorAll('[data-kn-text]').forEach(function(el){
+    if(!el.dataset.enText)el.dataset.enText=el.textContent;
+    el.textContent=window.clinicLang==='kn'?el.getAttribute('data-kn-text'):el.dataset.enText});
   document.querySelectorAll('[data-i18n-ph]').forEach(function(el){
     if(!el.dataset.enPh)el.dataset.enPh=el.getAttribute('placeholder')||'';
     var k=el.getAttribute('data-i18n-ph');
     el.setAttribute('placeholder',window.clinicLang==='kn'?(CLINIC_KN[k]||el.dataset.enPh):el.dataset.enPh)});
+  document.querySelectorAll('[data-i18n-title]').forEach(function(el){
+    if(!el.dataset.enTitle)el.dataset.enTitle=el.getAttribute('title')||'';
+    var k=el.getAttribute('data-i18n-title');
+    el.setAttribute('title',window.clinicLang==='kn'?(CLINIC_KN[k]||el.dataset.enTitle):el.dataset.enTitle)});
+  document.querySelectorAll('[data-i18n-aria]').forEach(function(el){
+    if(!el.dataset.enAria)el.dataset.enAria=el.getAttribute('aria-label')||'';
+    var k=el.getAttribute('data-i18n-aria');
+    el.setAttribute('aria-label',window.clinicLang==='kn'?(CLINIC_KN[k]||el.dataset.enAria):el.dataset.enAria)});
+  document.querySelectorAll('[data-kn-aria]').forEach(function(el){
+    if(!el.dataset.enAria)el.dataset.enAria=el.getAttribute('aria-label')||'';
+    el.setAttribute('aria-label',window.clinicLang==='kn'
+      ?el.getAttribute('data-kn-aria'):el.dataset.enAria)});
+  document.querySelectorAll('[data-i18n-msg]').forEach(function(el){
+    if(!el.dataset.enText)el.dataset.enText=el.textContent;
+    el.textContent=window.clinicLang==='kn'?clinicTranslateMsg(el.dataset.enText):el.dataset.enText});
   var en=document.getElementById('lang-en'),kn=document.getElementById('lang-kn');
   if(en)en.classList.toggle('active',window.clinicLang==='en');
   if(kn)kn.classList.toggle('active',window.clinicLang==='kn');
+  if(!window._clinicEnTitle)window._clinicEnTitle=document.title;
+  document.title=window.clinicLang==='kn'
+    ?window._clinicEnTitle.replace('Clinic Token Queue','ಕ್ಲಿನಿಕ್ ಟೋಕನ್ ಸರದಿ')
+      .replace('Sample ','ಮಾದರಿ ')
+    :window._clinicEnTitle;
   var see=document.getElementById('see-all-doctors'),box=document.getElementById('docchips');
   if(see&&box){var open=box.classList.contains('expanded');
-    see.textContent=window.clinicLang==='kn'?(open?CLINIC_KN.showLess:CLINIC_KN.seeAll):(open?'Show less \u2039':'See all \u203a')}}
+    see.textContent=window.clinicLang==='kn'?(open?CLINIC_KN.showLess:CLINIC_KN.seeAll):(open?'Show less \u2039':'See all \u203a')}
+  if(window.updateBookEstimate)window.updateBookEstimate();
+  if(window.clinicRenderLastToken)window.clinicRenderLastToken();
+  if(window.clinicRenderLocation)window.clinicRenderLocation();
+  if(window.clinicRenderSoundState)window.clinicRenderSoundState()}
 (function(){var saved='en';try{saved=localStorage.getItem('clinicLang')||'en'}catch(e){}
-  setClinicLang(saved)})();
+  setClinicLang(saved);
+  // Bottom nav is parsed after this script: reapply once DOM is complete
+  // so a remembered ಕನ್ನಡ choice also translates it after booking/reload.
+  if(document.readyState==='loading')
+    document.addEventListener('DOMContentLoaded',function(){
+      setClinicLang(window.clinicLang)})})();
 </script>"""
 
 def cancel_form(mode, slug, doctor_id, token, phone):
     return (f"<form method='post' action='/cancel_token' style='display:inline' "
-            f"onsubmit=\"return confirm('Cancel this token? / ಈ ಟೋಕನ್ ರದ್ದುಮಾಡಬೇಕೆ?')\">"
+            f"onsubmit=\"return confirm(window.clinicLang==='kn'?'ಈ ಟೋಕನ್ ರದ್ದುಮಾಡಬೇಕೆ?':'Cancel this token?')\">"
             f"<input type='hidden' name='mode' value='{mode}'>"
             f"<input type='hidden' name='hospital' value='{slug}'>"
             f"<input type='hidden' name='doctor_id' value='{doctor_id}'>"
@@ -2277,11 +2486,12 @@ def _history_report_card(r, phone, mode, slug):
     size_kb = max(1, round((r["size"] or 0) / 1024))
     base_q = (f"id={r['id']}&phone={html.escape(phone, quote=True)}"
               f"&mode={mode}&hospital={slug}")
-    return f"""<div class='reportcard'><a class='reportcardlink' target='_blank' rel='noopener' href='/reports/file?{base_q}' aria-label='Open {html.escape(r['title'], quote=True)} report'></a><div class='reporticon'>{icon}</div>
-    <div class='reportinfo'><b>{html.escape(r['title'])}</b>
-    <span>{html.escape(r['report_date'])} · {size_kb} KB</span>
-    <div class='reportactions'><a class='btn' target='_blank' rel='noopener' href='/reports/file?{base_q}'>View</a>
-    <a class='btn btn2' href='/reports/file?{base_q}&download=1'>Download</a>
+    kn_title = KN_REPORT_TITLE.get(r['title'], r['title'])
+    return f"""<div class='reportcard'><a class='reportcardlink' target='_blank' rel='noopener' href='/reports/file?{base_q}' aria-label='Open {html.escape(r['title'], quote=True)} report' data-kn-aria='{html.escape(kn_title, quote=True)} ವರದಿ ತೆರೆಯಿರಿ'></a><div class='reporticon'>{icon}</div>
+    <div class='reportinfo'><b>{report_title_html(r['title'])}</b>
+    <span>{html.escape(r['report_date'])} · {size_kb} <span data-i18n='kb'>KB</span></span>
+    <div class='reportactions'><a class='btn' target='_blank' rel='noopener' href='/reports/file?{base_q}' data-i18n='view'>View</a>
+    <a class='btn btn2' href='/reports/file?{base_q}&download=1' data-i18n='download'>Download</a>
     </div></div><span class='reportchev' aria-hidden='true'>›</span></div>"""
 
 
@@ -2289,11 +2499,13 @@ def _sample_report_card(r):
     icon = "📄" if r["kind"] == "PDF" else "🖼"
     href = f"/reports/sample?sample={r['slug']}"
     file_href = f"/reports/sample/file?sample={r['slug']}"
-    return f"""<div class='reportcard'><a class='reportcardlink' href='{href}' aria-label='Open sample {html.escape(r['title'], quote=True)}'></a><div class='reporticon'>{icon}</div>
-    <div class='reportinfo'><b>{html.escape(r['title'])} <span class='samplebadge'>SAMPLE</span></b>
-    <span>{html.escape(r['report_date'])} · {r['kind']} report · Tap to open</span>
-    <div class='reportactions'><a class='btn' href='{href}'>View</a>
-    <a class='btn btn2' href='{file_href}&download=1'>Download</a>
+    kind_key = "pdf" if r["kind"] == "PDF" else "photo"
+    kn_title = KN_REPORT_TITLE.get(r['title'], r['title'])
+    return f"""<div class='reportcard'><a class='reportcardlink' href='{href}' aria-label='Open sample {html.escape(r['title'], quote=True)}' data-kn-aria='ಮಾದರಿ {html.escape(kn_title, quote=True)} ತೆರೆಯಿರಿ'></a><div class='reporticon'>{icon}</div>
+    <div class='reportinfo'><b>{report_title_html(r['title'])} <span class='samplebadge' data-i18n='sample'>SAMPLE</span></b>
+    <span>{html.escape(r['report_date'])} · <span data-i18n='{kind_key}'>{r['kind']}</span> <span data-i18n='reportWord'>report</span> · <span data-i18n='tapOpen'>Tap to open</span></span>
+    <div class='reportactions'><a class='btn' href='{href}' data-i18n='view'>View</a>
+    <a class='btn btn2' href='{file_href}&download=1' data-i18n='download'>Download</a>
     </div></div><span class='reportchev' aria-hidden='true'>›</span></div>"""
 
 def _sample_xray_svg():
@@ -2302,33 +2514,82 @@ def _sample_xray_svg():
         f"<path d='M160 {y} Q{160+w} {y+16} {160+w+28} {y+42}' fill='none' stroke='#d7e6f5' stroke-width='7' stroke-linecap='round'/>"
         for y, w in [(92,58),(122,72),(152,82),(182,88),(212,86)])
     return ("<svg class='samplexray' viewBox='0 0 320 330' role='img' "
-            "aria-label='Dummy chest X-ray image'>"
+            "aria-label='Dummy chest X-ray image' data-kn-aria='ಡಮ್ಮಿ ಎದೆಯ ಎಕ್ಸ್-ರೇ ಚಿತ್ರ'>"
             "<rect width='320' height='330' rx='16' fill='#07111d'/>"
             "<ellipse cx='105' cy='175' rx='68' ry='118' fill='#13283d'/>"
             "<ellipse cx='215' cy='175' rx='68' ry='118' fill='#13283d'/>"
             + ribs +
             "<rect x='151' y='58' width='18' height='230' rx='8' fill='#e8f1fa'/>"
             "<path d='M160 205 Q205 220 202 278 Q176 302 145 282 Q132 235 160 205Z' fill='#8fb6d9' opacity='.85'/>"
-            "<text x='160' y='318' text-anchor='middle' fill='#b8f135' font-size='15' font-weight='bold'>SAMPLE X-RAY</text></svg>")
+            "<text x='160' y='318' text-anchor='middle' fill='#b8f135' font-size='15' font-weight='bold' data-kn-text='ಮಾದರಿ ಎಕ್ಸ್-ರೇ'>SAMPLE X-RAY</text></svg>")
+
+KN_SAMPLE_TEXT = {
+    "Complete Blood Count (CBC) - dummy values": "ಸಂಪೂರ್ಣ ರಕ್ತ ಎಣಿಕೆ (ಸಿಬಿಸಿ) - ಡಮ್ಮಿ ಮೌಲ್ಯಗಳು",
+    "Chest X-Ray PA View - dummy image and findings": "ಎದೆಯ ಎಕ್ಸ್-ರೇ ಪಿಎ ನೋಟ - ಡಮ್ಮಿ ಚಿತ್ರ ಮತ್ತು ಫಲಿತಾಂಶಗಳು",
+    "Dummy medicines - do not use": "ಡಮ್ಮಿ ಔಷಧಿಗಳು - ಬಳಸಬೇಡಿ",
+    "Test": "ಪರೀಕ್ಷೆ", "Result": "ಫಲಿತಾಂಶ", "Reference": "ಉಲ್ಲೇಖ ವ್ಯಾಪ್ತಿ",
+    "Finding": "ಪರೀಕ್ಷಾ ಅಂಶ", "Sample result": "ಮಾದರಿ ಫಲಿತಾಂಶ",
+    "Medicine (sample)": "ಔಷಧಿ (ಮಾದರಿ)", "How to take": "ಹೇಗೆ ತೆಗೆದುಕೊಳ್ಳಬೇಕು",
+    "Days": "ದಿನಗಳು",
+    "Hemoglobin": "ಹಿಮೋಗ್ಲೋಬಿನ್", "WBC Count": "ಡಬ್ಲ್ಯೂಬಿಸಿ ಎಣಿಕೆ",
+    "Platelets": "ಪ್ಲೇಟ್‌ಲೆಟ್‌ಗಳು", "RBC Count": "ಆರ್‌ಬಿಸಿ ಎಣಿಕೆ",
+    "Fasting Sugar": "ಖಾಲಿ ಹೊಟ್ಟೆ ಸಕ್ಕರೆ", "Cholesterol": "ಕೊಲೆಸ್ಟ್ರಾಲ್",
+    "Below 200": "200 ಕ್ಕಿಂತ ಕಡಿಮೆ",
+    "Lungs": "ಶ್ವಾಸಕೋಶಗಳು", "Clear (sample)": "ಸ್ಪಷ್ಟವಾಗಿದೆ (ಮಾದರಿ)",
+    "Heart size": "ಹೃದಯದ ಗಾತ್ರ", "Normal (sample)": "ಸಾಮಾನ್ಯವಾಗಿದೆ (ಮಾದರಿ)",
+    "Bones": "ಮೂಳೆಗಳು", "No fracture seen (sample)": "ಮೂಳೆ ಮುರಿತ ಕಾಣಲಿಲ್ಲ (ಮಾದರಿ)",
+    "Impression": "ತೀರ್ಮಾನ",
+    "Normal chest X-ray (sample)": "ಸಾಮಾನ್ಯ ಎದೆಯ ಎಕ್ಸ್-ರೇ (ಮಾದರಿ)",
+    "Tab. Paracetamol 500 mg": "ಮಾತ್ರೆ ಪ್ಯಾರಾಸಿಟಮಾಲ್ 500 ಮಿ.ಗ್ರಾಂ.",
+    "Tab. Cetirizine 10 mg": "ಮಾತ್ರೆ ಸೆಟಿರಿಜಿನ್ 10 ಮಿ.ಗ್ರಾಂ.",
+    "ORS Sachet": "ಒಆರ್‌ಎಸ್ ಪ್ಯಾಕೆಟ್",
+    "Vitamin C 500 mg": "ವಿಟಮಿನ್ ಸಿ 500 ಮಿ.ಗ್ರಾಂ.",
+    "1 tablet, morning + night, after food": "1 ಮಾತ್ರೆ, ಬೆಳಿಗ್ಗೆ + ರಾತ್ರಿ, ಊಟದ ನಂತರ",
+    "1 tablet at night": "ರಾತ್ರಿ 1 ಮಾತ್ರೆ",
+    "1 sachet in 1 litre water, sip slowly": "1 ಲೀಟರ್ ನೀರಿನಲ್ಲಿ 1 ಪ್ಯಾಕೆಟ್, ನಿಧಾನವಾಗಿ ಕುಡಿಯಿರಿ",
+    "1 tablet in the morning": "ಬೆಳಿಗ್ಗೆ 1 ಮಾತ್ರೆ",
+    "Impression: All dummy values are within the sample range.":
+        "ತೀರ್ಮಾನ: ಎಲ್ಲಾ ಡಮ್ಮಿ ಮೌಲ್ಯಗಳು ಮಾದರಿ ವ್ಯಾಪ್ತಿಯಲ್ಲಿವೆ.",
+    "This is sample data only, not a real medical report.":
+        "ಇದು ಮಾದರಿ ಮಾಹಿತಿ ಮಾತ್ರ, ನಿಜವಾದ ವೈದ್ಯಕೀಯ ವರದಿ ಅಲ್ಲ.",
+    "Dummy X-ray image for demo only.": "ಡೆಮೊಗಾಗಿ ಮಾತ್ರ ಡಮ್ಮಿ ಎಕ್ಸ್-ರೇ ಚಿತ್ರ.",
+    "Advice (sample): Drink more water and take rest.":
+        "ಸಲಹೆ (ಮಾದರಿ): ಹೆಚ್ಚು ನೀರು ಕುಡಿಯಿರಿ ಮತ್ತು ವಿಶ್ರಾಂತಿ ತೆಗೆದುಕೊಳ್ಳಿ.",
+    "Dummy prescription for demo only. Do not take these medicines.":
+        "ಡೆಮೊಗಾಗಿ ಮಾತ್ರ ಡಮ್ಮಿ ಔಷಧಿ ಚೀಟಿ. ಈ ಔಷಧಿಗಳನ್ನು ತೆಗೆದುಕೊಳ್ಳಬೇಡಿ.",
+}
+
+def sample_text_html(text):
+    text = str(text or "")
+    kn = KN_SAMPLE_TEXT.get(text)
+    if not kn:
+        kn = (text.replace(" days", " ದಿನಗಳು").replace("lakh", "ಲಕ್ಷ")
+              .replace("million", "ಮಿಲಿಯನ್"))
+        if kn == text:
+            kn = ""
+    return f"<span{_kn_attr(kn)}>{html.escape(text)}</span>"
 
 def sample_report_body(report):
-    head = "".join(f"<th>{html.escape(c)}</th>" for c in report["columns"] if c)
+    head = "".join(f"<th>{sample_text_html(c)}</th>" for c in report["columns"] if c)
     rows = ""
     for row in report["rows"]:
         cells = [c for c in row if c]
-        rows += "<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in cells) + "</tr>"
-    notes = "".join(f"<p class='small'>{html.escape(n)}</p>" for n in report["notes"])
+        rows += "<tr>" + "".join(f"<td>{sample_text_html(c)}</td>" for c in cells) + "</tr>"
+    notes = "".join(f"<p class='small'>{sample_text_html(n)}</p>" for n in report["notes"])
     image = _sample_xray_svg() if report["slug"] == "x-ray-report" else ""
     file_href = f"/reports/sample/file?sample={report['slug']}"
-    return f"""<div class='card'><a class='btn btn2' href='/patient?mode=demo#reports'>‹ Back to Reports</a>
-    <div class='samplepaper'><span class='samplebadge'>SAMPLE</span>
-    <h3>{html.escape(report['title'])}</h3>
-    <p class='small'>Date: {html.escape(report['report_date'])} · {html.escape(report['subtitle'])}</p>
-    <p class='small'><b>Patient:</b> Sample Patient · <b>Hospital:</b> City Care Clinic (Demo)</p>
+    toggle = ("<div class='langtoggle' role='group' aria-label='Language'>"
+              "<button type='button' id='lang-en' onclick=\"setClinicLang('en')\">English</button>"
+              "<button type='button' id='lang-kn' onclick=\"setClinicLang('kn')\">ಕನ್ನಡ</button></div>")
+    return f"""{toggle}<div class='card'><a class='btn btn2' href='/patient?mode=demo#reports' data-i18n='backReports'>‹ Back to Reports</a>
+    <div class='samplepaper'><span class='samplebadge' data-i18n='sample'>SAMPLE</span>
+    <h3>{report_title_html(report['title'])}</h3>
+    <p class='small'><span data-i18n='dateLabel'>Date:</span> {html.escape(report['report_date'])} · {sample_text_html(report['subtitle'])}</p>
+    <p class='small'><b data-i18n='patientLabel'>Patient:</b> <span data-i18n='samplePatient'>Sample Patient</span> · <b data-i18n='hospital'>Hospital:</b> City Care Clinic (<span data-i18n='demoWord'>Demo</span>)</p>
     {image}<table class='sampletable'><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>
-    {notes}<p class='small'><b>SAMPLE dummy report only. Not for medical use.</b></p></div>
-    <div class='sampleactions'><a class='btn' target='_blank' rel='noopener' href='{file_href}'>View</a>
-    <a class='btn btn2' href='{file_href}&download=1'>Download</a></div></div>"""
+    {notes}<p class='small'><b data-i18n='sampleDummyWarning'>SAMPLE dummy report only. Not for medical use.</b></p></div>
+    <div class='sampleactions'><a class='btn' target='_blank' rel='noopener' href='{file_href}' data-i18n='view'>View</a>
+    <a class='btn btn2' href='{file_href}&download=1' data-i18n='download'>Download</a></div></div>{JS_LANG}"""
 
 def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
     """Previous History: Reports / Prescriptions / Previous Visits groups."""
@@ -2336,7 +2597,7 @@ def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
         "reports": [], "prescriptions": [], "visits": []}
     out = ""
     # Reports group
-    out += "<h4 class='histhead'>📄 Reports</h4>"
+    out += "<h4 class='histhead' data-i18n='reports'>📄 Reports</h4>"
     if hist["reports"]:
         out += "".join(_history_report_card(r, phone, mode, slug) for r in hist["reports"])
     elif demo_samples:
@@ -2345,9 +2606,9 @@ def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
                 continue
             out += _sample_report_card(r)
     else:
-        out += "<p class='small'>No reports yet.</p>"
+        out += "<p class='small' data-i18n='noReports'>No reports yet.</p>"
     # Prescriptions group
-    out += "<h4 class='histhead'>💊 Prescriptions</h4>"
+    out += "<h4 class='histhead' data-i18n='prescriptions'>💊 Prescriptions</h4>"
     if hist["prescriptions"]:
         out += "".join(_history_report_card(r, phone, mode, slug) for r in hist["prescriptions"])
     elif demo_samples:
@@ -2356,22 +2617,24 @@ def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
                 continue
             out += _sample_report_card(r)
     else:
-        out += "<p class='small'>No prescriptions yet.</p>"
+        out += "<p class='small' data-i18n='noPrescriptions'>No prescriptions yet.</p>"
     # Previous Visits group (token history)
-    out += "<h4 class='histhead'>🗓 Previous Visits</h4>"
+    out += "<h4 class='histhead' data-i18n='previousVisits'>🗓 Previous Visits</h4>"
     if hist["visits"]:
         for v in hist["visits"]:
             doc = v.get("doctor_name") or "Doctor"
-            spec = f" · {html.escape(v['doctor_specialty'])}" if v.get("doctor_specialty") else ""
+            spec = f" · {specialty_html(v['doctor_specialty'])}" if v.get("doctor_specialty") else ""
+            doc_html = ("<span data-kn-text='ವೈದ್ಯರು'>Doctor</span>" if doc == "Doctor"
+                        else html.escape(doc))
             out += f"""<div class='reportcard'><div class='reporticon'>🎟</div>
-            <div class='reportinfo'><b>Token {v['token']} · {html.escape(doc)}{spec}</b>
-            <span>{html.escape(v['day'] or '')} · {html.escape(v['status'] or '')}</span></div></div>"""
+            <div class='reportinfo'><b><span data-i18n='token'>Token</span> {v['token']} · {doc_html}{spec}</b>
+            <span>{html.escape(v['day'] or '')} · {status_html(v['status'] or '')}</span></div></div>"""
     elif demo_samples:
         out += """<div class='reportcard'><div class='reporticon'>🎟</div>
-        <div class='reportinfo'><b>Token 4 · Dr. Rao <span class='samplebadge'>SAMPLE</span></b>
-        <span>2026-12-18 · done</span></div></div>"""
+        <div class='reportinfo'><b><span data-i18n='token'>Token</span> 4 · Dr. Rao <span class='samplebadge' data-i18n='sample'>SAMPLE</span></b>
+        <span>2026-12-18 · <span data-kn-text='ಮುಗಿದಿದೆ'>done</span></span></div></div>"""
     else:
-        out += "<p class='small'>No previous visits yet.</p>"
+        out += "<p class='small' data-i18n='noVisits'>No previous visits yet.</p>"
     return out
 
 def staff_history_details(conn, mode, hospital, phone):
@@ -2395,20 +2658,20 @@ def reports_section(conn, mode, hospital, slug, reports_phone="", reports_msg=""
     msg_html = ""
     if reports_msg:
         cls = "ok" if reports_msg.startswith(("Report saved", "Report deleted")) else "err"
-        msg_html = f"<p class='{cls}'>{html.escape(reports_msg)}</p>"
+        msg_html = f"<p class='{cls}' data-i18n-msg>{html.escape(reports_msg)}</p>"
     cards = history_groups_html(conn, mode, hospital, slug, known_phone,
                                 demo_samples=(mode == "demo" and not known_phone))
     if mode != "demo" and not known_phone:
-        cards = "<p class='small'>Enter your mobile below to see your reports and previous visits.</p>" + cards
+        cards = "<p class='small' data-i18n='enterMobileReports'>Enter your mobile below to see your reports and previous visits.</p>" + cards
     find_html = ""
     if not known_phone:
         find_html = f"""<details class='findreports'><summary data-i18n='showReports'>Show My Reports</summary>
     <form method='get' action='/patient#reports'><input type='hidden' name='mode' value='{mode}'>
     <input type='hidden' name='hospital' value='{slug}'>
     <label data-i18n='myMobile'>My mobile number</label>
-    <input name='reports_phone' type='tel' inputmode='numeric' maxlength='10' pattern='[6-9][0-9]{{9}}' title='Enter 10 digit mobile number' placeholder='10 digit mobile' required>
+    <input name='reports_phone' type='tel' inputmode='numeric' maxlength='10' pattern='[6-9][0-9]{{9}}' title='Enter 10 digit mobile number' data-i18n-title='enterMobileTitle' placeholder='10 digit mobile' data-i18n-ph='mobilePh' required>
     <button type='submit' class='btn2' style='width:100%;margin-top:8px' data-i18n='showReports'>Show My Reports</button></form></details>"""
-    return f"""<div class='sectiontitle' id="reports"><span data-i18n='reports'>📄 Reports</span><span class='small'>Previous History · View / Download</span></div>
+    return f"""<div class='sectiontitle' id="reports"><span data-i18n='reports'>📄 Reports</span><span class='small' data-i18n='previousHistory'>Previous History · View / Download</span></div>
     <div class='card'>{msg_html}{cards}{find_html}</div>"""
 
 def hospital_reports_card(mode, hospital, reports_msg=""):
@@ -2439,19 +2702,21 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
                  reports_phone="", reports_msg="", clear_last_token=False,
                  initial_tab=""):
     body = account_banner(mode, f"Hello {account['name']}") if account else ""
+    lang_toggle = '<div class=\'langtoggle\' role=\'group\' aria-label=\'Language\'><button type=\'button\' id=\'lang-en\' onclick="setClinicLang(\'en\')">English</button><button type=\'button\' id=\'lang-kn\' onclick="setClinicLang(\'kn\')">ಕನ್ನಡ</button></div>'
     if needs_select:
-        body += "<div class='card'><h3>Select hospital</h3>"
+        body += lang_toggle + "<div class='card'><h3 data-i18n='selectHospital'>Select hospital</h3>"
         for h in hospitals or []:
             area = f" · {html.escape(h['area'])}" if h.get("area") else ""
             timing = hospital_timing(h)
-            timing_html = f" · 🕘 {html.escape(timing)}" if timing else ""
+            timing_html = (f" · 🕘 <span{_kn_attr(timing_kn(timing))}>"
+                           f"{html.escape(timing)}</span>") if timing else ""
             body += (f"<div class='row'><div><b>🏥 {html.escape(h['hospital_name'])}</b>"
                      f"<div class='small'>{area.strip(' ·')}{timing_html}</div></div>"
-                     f"<a class='btn' href='/h/{html.escape(h['slug'], quote=True)}'>Book here</a></div>")
-        return body + "</div>"
+                     f"<a class='btn' href='/h/{html.escape(h['slug'], quote=True)}' data-i18n='bookHere'>Book here</a></div>")
+        return body + "</div>" + JS_LANG
     if not hospital:
-        return body + ("<div class='card'><h3>No hospital registered yet</h3>"
-                       "<p class='small'>Hospital must sign up first. Then patients can book here.</p></div>")
+        return body + lang_toggle + ("<div class='card'><h3 data-i18n='noHospitalYet'>No hospital registered yet</h3>"
+                       "<p class='small' data-i18n='hospitalSignupFirst'>Hospital must sign up first. Then patients can book here.</p></div>") + JS_LANG
     if booked:
         doctor_id = booked[0].get("doctor_id", doctor_id)
     if booked or doctor_id not in (None, ""):
@@ -2470,11 +2735,12 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
         now_tok = ds["serving"]["token"] if ds["serving"] else "-"
         _leave = doctor_on_leave(d)
         board += (f"<div class='docline'>{doctor_avatar_svg(d['name'])}<div class='dinfo'><b>{html.escape(d['name'])}</b>"
-                  f"<span>{html.escape(d.get('specialty') or 'Doctor')}</span></div>"
+                  f"<span>{specialty_html(d.get('specialty') or 'Doctor')}</span></div>"
                   f"<span class='qpill {'leavepill' if _leave else 'availpill'}'>"
-                  f"{'On Leave' if _leave else 'Available'}</span>"
-                  f"<span class='qpill'>Now {now_tok}</span>"
-                  f"<span class='qpill waitpill'>Waiting {len(ds['waiting'])}</span></div>")
+                  f"<span data-i18n='{'onLeave' if _leave else 'available'}'>"
+                  f"{'On Leave' if _leave else 'Available'}</span></span>"
+                  f"<span class='qpill'><span data-i18n='nowWord'>Now</span> {now_tok}</span>"
+                  f"<span class='qpill waitpill'><span data-i18n='waitingWord'>Waiting</span> {len(ds['waiting'])}</span></div>")
         next_token = max([r["token"] for r in ds["rows"]], default=0) + 1
         ahead = len(ds["waiting"]) + (1 if ds["serving"] else 0)
         wait_mins = round(ahead * ds["avg"])
@@ -2484,11 +2750,14 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
         if d["id"] == doctor["id"]:
             selected_next = next_token
             selected_estimate = (
-                f"<b>{html.escape(d['name'])} is on leave today</b>Select another doctor"
+                f"<b><span{_kn_attr(d['name'] + ' ಇಂದು ರಜೆಯಲ್ಲಿದ್ದಾರೆ')}>"
+                f"{html.escape(d['name'])} is on leave today</span></b>"
+                f"<span data-kn-text='ಬೇರೆ ವೈದ್ಯರನ್ನು ಆಯ್ಕೆಮಾಡಿ'>Select another doctor</span>"
                 if leave else
-                f"<b>Next token ~{next_token}</b>"
-                f"{html.escape(d['name'])} · wait ~{wait_mins} mins")
-        specialty = html.escape(d.get("specialty") or "")
+                f"<b><span data-kn-text='ಮುಂದಿನ ಟೋಕನ್ ~{next_token}'>Next token ~{next_token}</span></b>"
+                f"{html.escape(d['name'])} · <span data-kn-text='ಕಾಯುವಿಕೆ ~{wait_mins} ನಿಮಿಷ'>"
+                f"wait ~{wait_mins} mins</span>")
+        specialty = specialty_html(d.get("specialty") or "")
         busy = len(ds['waiting']) >= 3 and not leave
         avail_cls = " leave" if leave else (" busy" if busy else "")
         avail_key = "onLeave" if leave else ("busy" if busy else "available")
@@ -2508,7 +2777,7 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     if initial_tab not in ("home", "my-tokens", "appointments", "profile"):
         initial_tab = ("my-tokens" if booked else
                        "profile" if (reports_phone or reports_msg) else "home")
-    msg_html = (f"<div class='card {'ok' if any(w in msg for w in ('sent','cancelled','booked')) else 'err'}'>"
+    msg_html = (f"<div class='card {'ok' if any(w in msg for w in ('sent','cancelled','booked')) else 'err'}' data-i18n-msg>"
                 f"{html.escape(msg)}</div>") if msg else ""
     def panel_msg(tab):
         return msg_html if initial_tab == tab else ""
@@ -2519,57 +2788,59 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     tokenpass = ""
     if booked:
         p, c = booked
-        tokenpass = f"""<div class='card' id='tokenpass'><div class='small'><span class='livedot'></span><span data-i18n='yourToken'>Your token</span> / ನಿಮ್ಮ ಟೋಕನ್</div><div class='big'><span class='tokennum'>{p['token']}</span></div>
-        <div><b data-i18n='hospital'>Hospital:</b> {html.escape(hospital_label({'hospital_name': p.get('hospital_name') or hospital['hospital_name'], 'area': p.get('hospital_area') or hospital.get('area')}))}<br><b data-i18n='doctor'>Doctor:</b> {html.escape(doctor_label(p))}<br><b data-i18n='ahead'>Patients ahead:</b> {c['ahead']}<br><b data-i18n='approxTurn'>Approx your turn:</b> {fmt_time(c['turn'])}<br>
-        <b data-i18n='distance'>Distance:</b> {p['distance_km']:g} km · <b>Travel approx:</b> {p['travel_mins']} mins<br>
-        <b data-i18n='leaveHome'>Please leave home by:</b> {fmt_time(c['leave'])}</div>
-        {'<div class="alert card" id="comenow"><b><span data-i18n=\"comeNow\">Please come now</span> / ಈಗ ಬನ್ನಿ</b></div>' if c['come_now'] else ''}
-        <p class='small' id='soundstate'>Sound off</p>
+        tokenpass = f"""<div class='card' id='tokenpass'><div class='small'><span class='livedot'></span><span data-i18n='yourToken'>Your token</span></div><div class='big'><span class='tokennum'>{p['token']}</span></div>
+        <div><b data-i18n='hospital'>Hospital:</b> {html.escape(hospital_label({'hospital_name': p.get('hospital_name') or hospital['hospital_name'], 'area': p.get('hospital_area') or hospital.get('area')}))}<br><b data-i18n='doctor'>Doctor:</b> {doctor_label_html(p)}<br><b data-i18n='ahead'>Patients ahead:</b> {c['ahead']}<br><b data-i18n='approxTurn'>Approx your turn:</b> {time_html(fmt_time(c['turn']))}<br>
+        <b data-i18n='distance'>Distance:</b> {p['distance_km']:g} <span data-i18n='km'>km</span> · <b data-i18n='travelApprox'>Travel approx:</b> {p['travel_mins']} <span data-i18n='mins'>mins</span><br>
+        <b data-i18n='leaveHome'>Please leave home by:</b> {time_html(fmt_time(c['leave']))}</div>
+        {'<div class="alert card" id="comenow"><b><span data-i18n=\"comeNow\">Please come now</span></b></div>' if c['come_now'] else ''}
+        <p class='small' id='soundstate' data-i18n='soundOff'>Sound off</p>
         <button onclick='enableSound()' data-i18n='enableSound'>Enable sound</button> <button class='btn2' onclick='testSound()' data-i18n='testSound'>Test sound</button> <button class='btn2' onclick='muteSound()' data-i18n='mute'>Mute</button>
-        <p class='small'>Vibration works on Android; iPhone uses sound + banner.</p>
-        {cancel_form(mode, slug, p['doctor_id'], p['token'], p['phone']) if p['status'] in ('waiting','serving') else "<p class='err'>Token " + html.escape(str(p['status'])) + "</p>"}</div>{JS_ALERT}<script>try{{localStorage.setItem('clinicLastToken',JSON.stringify({{token:{p['token']},doctor:{json.dumps(doctor_label(p))},hospital:{json.dumps(hospital['hospital_name'])}}}))}}catch(e){{}}</script>"""
+        <p class='small' data-i18n='vibrationNote'>Vibration works on Android; iPhone uses sound + banner.</p>
+        {cancel_form(mode, slug, p['doctor_id'], p['token'], p['phone']) if p['status'] in ('waiting','serving') else "<p class='err'><span data-i18n='token'>Token</span> " + status_html(p['status']) + "</p>"}</div>{JS_ALERT}<script>try{{localStorage.setItem('clinicLastToken',JSON.stringify({{token:{p['token']},doctor:{json.dumps(doctor_label(p))},hospital:{json.dumps(hospital['hospital_name'])}}}))}}catch(e){{}}</script>"""
     opts = doctor_options(state["doctors"], doctor["id"])
     hospital_lat = repr(float(hospital["latitude"])) if hospital.get("latitude") is not None else "null"
     hospital_lng = repr(float(hospital["longitude"])) if hospital.get("longitude") is not None else "null"
+    serving_html = (str(serving) if str(serving).isdigit()
+                    else "<span data-i18n='notStarted'>Not started</span>")
     body += f"""<div class='langtoggle' role='group' aria-label='Language'><button type='button' id='lang-en' onclick="setClinicLang('en')">English</button><button type='button' id='lang-kn' onclick="setClinicLang('kn')">ಕನ್ನಡ</button></div>
     <div data-initial-tab="{initial_tab}"></div>
-    <section {panel_attrs('home')}>{panel_msg('home')}<div class='stat now nowcard'><div class='nowlabel'><span data-i18n='nowServing'>NOW SERVING</span> <span class='livepill'><span class='livedot'></span>LIVE</span><span class='small'>Live queue · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
-    <div class='nowmain'><div><div class='nowtoken'>Token <span class='tokennum'>{serving}</span></div>
-    <div class='small'>{html.escape(doctor_label(doctor))} · {doctor_status(doctor)} · Consultation · ಈಗಿನ ಟೋಕನ್</div>
-    <span class='timepill'>🕘 {fmt_time(now())}</span></div>
+    <section {panel_attrs('home')}>{panel_msg('home')}<div class='stat now nowcard'><div class='nowlabel'><span data-i18n='nowServing'>NOW SERVING</span> <span class='livepill'><span class='livedot'></span><span data-i18n='live'>LIVE</span></span><span class='small' data-i18n='{'liveQueueDemo' if mode=='demo' else 'liveQueueClinic'}'>Live queue · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
+    <div class='nowmain'><div><div class='nowtoken'><span data-i18n='token'>Token</span> <span class='tokennum'>{serving_html}</span></div>
+    <div class='small'>{doctor_label_html(doctor)} · <span data-i18n='{'onLeave' if doctor_on_leave(doctor) else 'available'}'>{doctor_status(doctor)}</span> · <span data-i18n='consultation'>Consultation</span></div>
+    <span class='timepill'>🕘 {time_html(fmt_time(now()))}</span></div>
     <div class='tokencircle' aria-hidden='true'><b>{serving if str(serving).isdigit() else '–'}</b><span>🎟</span></div></div></div>
     <div class='stats duo'><div class='stat wait'><span class='sicon'>👥</span><span class='slabel' data-i18n='waiting'>Waiting</span><span class='svalue'>{len(state['waiting'])}</span><span class='ssub' data-i18n='personQueue'>person in queue</span></div>
     <div class='stat next'><span class='sicon'>→</span><span class='slabel' data-i18n='nextToken'>Next Token</span><span class='svalue'>~{selected_next}</span><span class='ssub' data-i18n='getReady'>Get ready</span></div></div>
     <div class='card quickbook'><form id="quickbook-form" method="post" action="/book">
     <input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
     <div class='quickhead'><h3 data-i18n='selectDoctor'>Select Doctor</h3><button type="button" class="seeall" id="see-all-doctors" aria-expanded="false" aria-controls="docchips" data-i18n="seeAll">See all ›</button></div>
-    <label class='sr'>Select doctor</label><div class="docchips" id="docchips">{doc_chips}</div>
+    <label class='sr' data-i18n='selectDoctor'>Select doctor</label><div class="docchips" id="docchips">{doc_chips}</div>
     <div class='sectiontitle'><span data-i18n='quickBook'>⚡ Quick Book</span><span class='small' data-i18n='bookHome'>Book token from home · No login</span></div>
-    <div class="grid"><div><label data-i18n='name'>Name *</label><input id="qb-name" name="name" required autocomplete="off" placeholder="Your name" value=""></div>
-    <div><label data-i18n='mobile'>Mobile *</label><input id="qb-phone" name="phone" type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{{9}}" title="Enter 10 digit mobile number" required autocomplete="off" placeholder="10 digit mobile" value=""></div></div>
-    <label data-i18n='email'>Email for confirmation</label><input id="qb-email" name="email" type="email" autocomplete="off" placeholder="you@example.com" value="">
+    <div class="grid"><div><label data-i18n='name'>Name *</label><input id="qb-name" name="name" required autocomplete="off" placeholder="Your name" data-i18n-ph='yourNamePh' value=""></div>
+    <div><label data-i18n='mobile'>Mobile *</label><input id="qb-phone" name="phone" type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{{9}}" title="Enter 10 digit mobile number" data-i18n-title='enterMobileTitle' required autocomplete="off" placeholder="10 digit mobile" data-i18n-ph='mobilePh' value=""></div></div>
+    <label data-i18n='email'>Email for confirmation</label><input id="qb-email" name="email" type="email" autocomplete="off" placeholder="you@example.com" data-i18n-ph='emailPh' value="">
     <button type="button" class="btn2 locbtn" onclick="allowPatientLocation({hospital_lat},{hospital_lng})" data-i18n='allowLoc'>📍 Allow my location</button>
-    <p class='small' id='location-status'>One tap — live location will show your exact address + distance automatically.</p>
-    <div class="exactloc" id="exact-location" hidden aria-live="polite"><div class="loctitle">📍 Your exact location</div><div class="addr" id="exact-address"></div><div class="area" id="exact-area"></div><div class="coords" id="exact-coords"></div><div class="locmeta"><span id="exact-meta"></span><a id="exact-maps" href="#" target="_blank" rel="noopener">Open in Maps ›</a></div></div>
-    <details class="optdetails" id="manual-distance"><summary>Change distance</summary>
-    <p class='small'>Only if live location is not allowed or wrong, enter distance manually.</p>
-    <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required onchange="setDistance(this.value)"></div>
-    <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" value="5" placeholder="Auto"></div></div></details>
+    <p class='small' id='location-status' data-i18n='locationHint'>One tap — live location will show your exact address + distance automatically.</p>
+    <div class="exactloc" id="exact-location" hidden aria-live="polite"><div class="loctitle" data-i18n='exactLocation'>📍 Your exact location</div><div class="addr" id="exact-address"></div><div class="area" id="exact-area"></div><div class="coords" id="exact-coords"></div><div class="locmeta"><span id="exact-meta"></span><a id="exact-maps" href="#" target="_blank" rel="noopener" data-i18n='openMaps'>Open in Maps ›</a></div></div>
+    <details class="optdetails" id="manual-distance"><summary data-i18n='changeDistance'>Change distance</summary>
+    <p class='small' data-i18n='manualDistanceHint'>Only if live location is not allowed or wrong, enter distance manually.</p>
+    <div class="grid"><div><label data-i18n='distanceKm'>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required onchange="setDistance(this.value)"></div>
+    <div><label data-i18n='travelMinsOptional'>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" value="5" placeholder="Auto" data-i18n-ph='autoPh'></div></div></details>
     <div class="bookbar"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit" data-i18n='bookToken'{' disabled' if doctor_on_leave(doctor) else ''}>Book Token ›</button></div>
     </form>{JS_LOCATION}{JS_QUICK}</div></section>
     <section {panel_attrs('my-tokens')}>{panel_msg('my-tokens')}
     <div class='sectiontitle'><span data-i18n='my-tokens'>🎟 My Tokens</span><span class='small' data-i18n='yourBooked'>Your booked token</span></div>
     {tokenpass}
-    <div class='card'>{'<div><b>Token ' + str(booked[0]['token']) + '</b> · ' + html.escape(doctor_label(booked[0])) + ' · ' + html.escape(booked[0]['status']) + '</div><p>' + (cancel_form(mode, slug, booked[0]['doctor_id'], booked[0]['token'], booked[0]['phone']) if booked[0]['status'] in ('waiting','serving') else '') + '</p>' if booked else '<div id="my-last-token" class=\'small\'>No token booked on this phone yet. Book on Home, your token will show here.</div>'}
+    <div class='card'>{'<div><b><span data-i18n=\'token\'>Token</span> ' + str(booked[0]['token']) + '</b> · ' + doctor_label_html(booked[0]) + ' · ' + status_html(booked[0]['status']) + '</div><p>' + (cancel_form(mode, slug, booked[0]['doctor_id'], booked[0]['token'], booked[0]['phone']) if booked[0]['status'] in ('waiting','serving') else '') + '</p>' if booked else '<div id="my-last-token" class=\'small\' data-i18n=\'noTokenPhone\'>No token booked on this phone yet. Book on Home, your token will show here.</div>'}
     <details><summary data-i18n='trackToken'>Track token</summary><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
-    <label>Select doctor</label><select name="doctor_id">{opts}</select>
-    <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></details>
+    <label data-i18n='selectDoctor'>Select doctor</label><select name="doctor_id">{opts}</select>
+    <div class="grid"><input name="token" type="number" required placeholder="Token number" data-i18n-ph='tokenNumberPh'><button data-i18n='track'>Track</button></div></form></details>
     <details><summary data-i18n='cancelToken'>Cancel Token</summary>
-    <form method="post" action="/cancel_token" onsubmit="return confirm('Cancel this token? / ಈ ಟೋಕನ್ ರದ್ದುಮಾಡಬೇಕೆ?')">
+    <form method="post" action="/cancel_token" onsubmit="return confirm(window.clinicLang==='kn'?'ಈ ಟೋಕನ್ ರದ್ದುಮಾಡಬೇಕೆ?':'Cancel this token?')">
     <input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
     <label data-i18n='selectDoctor'>Select Doctor</label><select name="doctor_id">{opts}</select>
-    <div class="grid"><input name="token" type="number" required placeholder="Token number">
-    <input name="phone" type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{{9}}" required placeholder="10 digit mobile"></div>
+    <div class="grid"><input name="token" type="number" required placeholder="Token number" data-i18n-ph='tokenNumberPh'>
+    <input name="phone" type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{{9}}" required placeholder="10 digit mobile" data-i18n-ph='mobilePh' title="Enter 10 digit mobile number" data-i18n-title='enterMobileTitle'></div>
     <button type="submit" class="cancelbtn" data-i18n='cancelToken'>Cancel Token</button></form></details>
     {'<script>try{localStorage.removeItem(\'clinicLastToken\')}catch(e){}</script>' if clear_last_token else ''}</div></section>
     <section {panel_attrs('appointments')}>{panel_msg('appointments')}
@@ -2578,12 +2849,12 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <section {panel_attrs('profile')}>{panel_msg('profile')}
     <div class='sectiontitle'><span data-i18n='profile'>👤 Profile</span><span class='small' data-i18n='thisBooking'>This booking</span></div>
     <div class='card'><div class='profilegrid'>
-    <div class='small'>Name<b id="profile-name">{html.escape(booked[0]['name']) if booked else 'Book a token first'}</b></div>
-    <div class='small'>Mobile<b id="profile-phone">{html.escape(booked[0]['phone']) if booked else 'Book a token first'}</b></div>
-    <div class='small'>Email<b id="profile-email">{html.escape(booked[0].get('email') or 'Not given') if booked else 'Book a token first'}</b></div>
-    <div class='small'>Hospital<b>{html.escape(hospital['hospital_name'])}{' · ' + html.escape(hospital['area']) if hospital.get('area') else ''}</b></div>
-    </div><p class='small'>No patient login. Your details show here only after you book a token.</p>
-    <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='myReports'>My Reports</b><br><span class='small'>View or download your reports</span></span><span class='arrow'>›</span></a></div>
+    <div class='small'><span data-i18n='namePlain'>Name</span><b id="profile-name">{html.escape(booked[0]['name']) if booked else "<span data-i18n='bookFirst'>Book a token first</span>"}</b></div>
+    <div class='small'><span data-i18n='mobilePlain'>Mobile</span><b id="profile-phone">{html.escape(booked[0]['phone']) if booked else "<span data-i18n='bookFirst'>Book a token first</span>"}</b></div>
+    <div class='small'><span data-i18n='emailPlain'>Email</span><b id="profile-email">{html.escape(booked[0]['email']) if booked and booked[0].get('email') else ("<span data-i18n='notGiven'>Not given</span>" if booked else "<span data-i18n='bookFirst'>Book a token first</span>")}</b></div>
+    <div class='small'><span data-i18n='hospitalPlain'>Hospital</span><b>{html.escape(hospital['hospital_name'])}{' · ' + html.escape(hospital['area']) if hospital.get('area') else ''}</b></div>
+    </div><p class='small' data-i18n='noLoginDetails'>No patient login. Your details show here only after you book a token.</p>
+    <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='myReports'>My Reports</b><br><span class='small' data-i18n='viewDownloadReports'>View or download your reports</span></span><span class='arrow'>›</span></a></div>
     {reports_section(conn, mode, hospital, slug, reports_phone, reports_msg,
                     booked[0]['phone'] if booked else '', booked[0]['name'] if booked else '')}</section>
     {JS_LANG}{bottom_nav(mode, slug, active=initial_tab)}"""
