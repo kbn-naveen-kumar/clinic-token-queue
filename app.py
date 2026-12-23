@@ -936,31 +936,69 @@ def do_action(conn, mode, action, token=None, doctor_id=None, hospital_id=None):
             conn.execute("UPDATE patients SET status='waiting' WHERE id=?", (row["id"],))
         conn.commit()
 
-CSS = """*{box-sizing:border-box}body{font-family:system-ui,Arial;margin:0;background:#f0fdfa;color:#134e4a}
-.wrap{max-width:560px;margin:auto;padding:10px}header{background:linear-gradient(135deg,#0f766e,#2dd4bf);color:#fff;padding:12px;border-radius:14px}
-h1{font-size:20px;margin:0}.card{background:#fff;border:1px solid #99f6e4;border-radius:14px;padding:12px;margin:10px 0}
-label{font-size:13px;font-weight:600}input,select{width:100%;padding:10px;border:1px solid #5eead4;border-radius:10px;margin:3px 0 8px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}button,.btn{background:#0f766e;color:#fff;border:0;padding:11px 14px;border-radius:10px;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block;text-align:center}
-.btn2{background:#ccfbf1;color:#115e59}.big{font-size:34px;font-weight:800}.alert{background:#fef3c7;border-color:#f59e0b}
-nav{display:flex;gap:6px;margin:8px 0}nav a{flex:1}.row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #ccfbf1}
-.small{font-size:13px;color:#115e59}.ok{color:#15803d;font-weight:700}.err{color:#b91c1c;font-weight:700}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.chips a{padding:7px 10px;font-size:13px}
-h3{margin:4px 0 8px;font-size:16px}.docline{padding:5px 0;border-bottom:1px solid #ccfbf1;font-size:14px}
-.rolegrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
-.rolecard{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:168px;
-padding:16px 10px;border-radius:16px;color:#fff;text-decoration:none;text-align:center}
-.rolecard .icon{font-size:40px;line-height:1}.rolecard b{font-size:18px}.rolecard span{font-size:13px;opacity:.92}
-.patientcard{background:linear-gradient(150deg,#0f766e,#2dd4bf)}
-.hospitalcard{background:linear-gradient(150deg,#1d4ed8,#38bdf8)}
-.receptioncard{background:linear-gradient(150deg,#7c3aed,#c084fc)}
-.doctorcard{background:linear-gradient(150deg,#be185d,#fb7185)}
-.modetoggle{display:flex;gap:6px;justify-content:center;margin:10px 0 2px}
-.modetoggle a{padding:7px 14px;font-size:13px}
-.qr{text-align:center}.qr svg{width:180px;height:180px;max-width:70vw}
-.hospitallink{word-break:break-all;font-weight:700}.hospname{font-size:18px;font-weight:800}
+CSS = """*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{font-family:system-ui,-apple-system,'Segoe UI',Arial;margin:0;color:#0f2e2b;
+background:linear-gradient(180deg,#e6fff8 0,#f4fffc 220px,#eefaf7 100%);min-height:100vh}
+.wrap{max-width:520px;margin:auto;padding:10px 12px 22px}
+header{display:flex;align-items:center;gap:10px;padding:4px 2px 2px}
+.logo{width:38px;height:38px;flex:0 0 38px;border-radius:12px;display:grid;place-items:center;
+background:linear-gradient(140deg,#0f766e,#14b8a6);color:#fff;font-size:20px;font-weight:800;
+box-shadow:0 6px 16px rgba(15,118,110,.28)}
+h1{font-size:18px;line-height:1.15;margin:0;letter-spacing:-.2px}
+.subtitle{font-size:12.5px;color:#3f6f6a;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card{background:#fff;border:1px solid #d7f2ec;border-radius:16px;padding:12px;margin:8px 0;
+box-shadow:0 4px 18px rgba(15,80,75,.06)}
+label{font-size:12.5px;font-weight:650;color:#28554f}
+input,select{width:100%;min-height:44px;padding:10px 11px;border:1px solid #bfe8df;border-radius:11px;
+margin:3px 0 8px;font-size:16px;background:#fbfffe;color:#0f2e2b}
+input:focus,select:focus{outline:2px solid #5eead4;outline-offset:1px;border-color:#14b8a6}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button,.btn{background:linear-gradient(140deg,#0f766e,#0d9488);color:#fff;border:0;min-height:44px;
+padding:10px 14px;border-radius:12px;font-weight:700;font-size:14px;cursor:pointer;
+text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center;
+box-shadow:0 4px 12px rgba(15,118,110,.18)}
+button:active,.btn:active{transform:scale(.985)}
+.btn2{background:#e0f7f2;color:#0b5f57;box-shadow:none}
+.big{font-size:27px;font-weight:800;letter-spacing:-.4px;margin:2px 0}
+.alert{background:#fef3c7;border-color:#f59e0b}
+nav{display:flex;gap:6px;margin:8px 0}nav a{flex:1;min-height:40px;padding:8px 6px;font-size:13px}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #e2f3ef}
+.small{font-size:12.5px;color:#3f6f6a;line-height:1.4}.ok{color:#15803d;font-weight:700}.err{color:#b91c1c;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.chips a,.chips button{padding:8px 11px;font-size:13px;min-height:40px}
+h3{margin:2px 0 8px;font-size:15.5px}.docline{padding:5px 0;border-bottom:1px solid #e2f3ef;font-size:13.5px}
+.rolegrid{display:grid;grid-template-columns:1fr;gap:9px;margin:8px 0}
+.rolecard{display:flex;align-items:center;gap:12px;min-height:96px;padding:14px 14px;border-radius:18px;
+color:#fff;text-decoration:none;text-align:left;box-shadow:0 10px 24px rgba(10,70,90,.18)}
+.rolecard .icon{width:48px;height:48px;flex:0 0 48px;border-radius:50%;display:grid;place-items:center;
+background:rgba(255,255,255,.22);font-size:24px;line-height:1}
+.rolecard .txt{flex:1;min-width:0}.rolecard b{display:block;font-size:17px;line-height:1.2}
+.rolecard span.desc{display:block;font-size:13px;opacity:.94;margin-top:3px;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rolecard .arrow{font-size:26px;font-weight:300;opacity:.9}
+.patientcard{background:linear-gradient(135deg,#0f766e,#14b8a6)}
+.hospitalcard{background:linear-gradient(135deg,#1d4ed8,#0ea5e9)}
+.receptioncard{background:linear-gradient(135deg,#7c3aed,#a855f7)}
+.doctorcard{background:linear-gradient(135deg,#be185d,#f43f5e)}
+.steps{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;align-items:stretch;gap:5px;margin:10px 0 4px}
+.step{background:#fff;border:1px solid #d7f2ec;border-radius:13px;padding:9px 5px;text-align:center;
+font-size:12px;font-weight:650;color:#14532d;box-shadow:0 3px 12px rgba(15,80,75,.05)}
+.step .n{display:grid;place-items:center;width:22px;height:22px;margin:0 auto 4px;border-radius:50%;
+background:#ccfbf1;color:#0f766e;font-size:12px;font-weight:800}
+.steparrow{align-self:center;color:#14b8a6;font-weight:800}
+.modetoggle{display:inline-flex;gap:3px;margin:8px 0 2px;background:#d9f4ee;padding:3px;border-radius:999px}
+.modetoggle a{min-height:34px;padding:7px 16px;font-size:13px;border-radius:999px;box-shadow:none}
+.togglewrap{text-align:center}
+.qr{text-align:center}.qr svg{width:150px;height:150px;max-width:60vw}
+.hospitallink{word-break:break-all;font-weight:700;font-size:13.5px}.hospname{font-size:16px;font-weight:800}
 .sharebtns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
-.sharebtns a,.sharebtns button{flex:1 1 30%;padding:10px 6px;font-size:13px}
-#copy-link-status{min-height:18px;margin:2px 0 0}"""
+.sharebtns a,.sharebtns button{flex:1 1 30%;padding:9px 6px;font-size:13px}
+#copy-link-status{min-height:17px;margin:2px 0 0}
+.feat{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid #e2f3ef}
+.feat:last-child{border-bottom:0}.feat .fi{width:34px;height:34px;flex:0 0 34px;border-radius:10px;
+display:grid;place-items:center;background:#e0f7f2;font-size:17px}
+.feat b{display:block;font-size:13.5px}.feat span{font-size:12px;color:#3f6f6a}
+details summary{cursor:pointer;padding:6px 0;font-weight:650}
+p{margin:7px 0}"""
 
 JS_ALERT = """<script>
 // iPhone: WebAudio beeps are silenced by the silent switch, so the chime is a
@@ -1069,12 +1107,12 @@ def page(title, body, mode, role="landing", path="/", hospital_slug=None):
                f'<a class="btn{" btn2" if path != "/doctor" else ""}" href="/doctor?mode={mode}">Doctor</a>'
                f'<a class="btn btn2" href="{path}?mode={other}">{other_label}</a></nav>')
     else:  # landing / auth: small Demo / Live clinic toggle, stays on same page
-        nav = (f'<div class="modetoggle">'
+        nav = (f'<div class="togglewrap"><div class="modetoggle">'
                f'<a class="btn{" btn2" if mode != "demo" else ""}" href="{path}?mode=demo">Demo</a>'
-               f'<a class="btn{" btn2" if mode != "live" else ""}" href="{path}?mode=live">Live clinic</a></div>')
+               f'<a class="btn{" btn2" if mode != "live" else ""}" href="{path}?mode=live">Live clinic</a></div></div>')
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{CSS}</style></head>
-<body><div class="wrap"><header><h1>Clinic Token Queue</h1><div>Wait at home, come when your turn · ಮನೆಯಲ್ಲೇ ಕಾಯಿರಿ</div></header>
+<body><div class="wrap"><header><div class="logo">+</div><div><h1>Clinic Token Queue</h1><div class="subtitle">Wait at home, come when your turn</div></div></header>
 {nav}
 {body}</div></body></html>"""
 
@@ -1255,10 +1293,19 @@ def landing_body(mode):
             else "Live clinic - today's real queue")
     return f"""<div class="rolegrid">
 <a class="rolecard patientcard" href="/patient?mode={mode}"><span class="icon">🧑</span>
-<b>Book Token as Patient</b><span>No login. Select doctor, allow location, track your turn from home</span></a>
+<span class="txt"><b>Book Token as Patient</b><span class="desc">No login · select doctor · allow location</span></span><span class="arrow">›</span></a>
 <a class="rolecard hospitalcard" href="/hospital/login?mode={mode}"><span class="icon">🏥</span>
-<b>Hospital Login</b><span>Reception and Doctor pages for clinic staff</span></a>
-</div><p class="small" style="text-align:center">{note}</p>"""
+<span class="txt"><b>Hospital Login</b><span class="desc">Reception &amp; Doctor for clinic staff</span></span><span class="arrow">›</span></a>
+</div>
+<div class="steps"><div class="step"><span class="n">1</span>Book from home</div><span class="steparrow">→</span>
+<div class="step"><span class="n">2</span>Wait at home</div><span class="steparrow">→</span>
+<div class="step"><span class="n">3</span>Come when turn</div></div>
+<div class="card">
+<div class="feat"><span class="fi">📍</span><div><b>Leave-home time automatic</b><span>From your location + queue position</span></div></div>
+<div class="feat"><span class="fi">🔔</span><div><b>Sound alert when turn is near</b><span>Wait at home, come only once</span></div></div>
+<div class="feat"><span class="fi">✉️</span><div><b>Confirmation mail</b><span>Token, doctor and leave-home time</span></div></div>
+</div>
+<p class="small" style="text-align:center">{note}</p>"""
 
 def account_banner(mode, label):
     return (f"<div class='card'><div class='row' style='border:0;padding:0'>"
@@ -1319,9 +1366,9 @@ def hospital_body(mode, hospital=None, base="", msg=""):
     banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
     return banner + hospital_profile_card(mode, hospital, msg) + hospital_link_card(hospital, base, mode) + f"""<div class="rolegrid">
 <a class="rolecard receptioncard" href="/reception?mode={mode}"><span class="icon">🛎️</span>
-<b>Reception</b><span>Walk-ins, patient list, fees, doctors</span></a>
+<span class="txt"><b>Reception</b><span class="desc">Walk-ins · patient list · fees · doctors</span></span><span class="arrow">›</span></a>
 <a class="rolecard doctorcard" href="/doctor?mode={mode}"><span class="icon">🩺</span>
-<b>Doctor</b><span>Call next patient for your queue</span></a>
+<span class="txt"><b>Doctor</b><span class="desc">Call next patient for your queue</span></span><span class="arrow">›</span></a>
 </div><p class="small" style="text-align:center">{'Demo sample queue' if mode == 'demo' else 'Live clinic'}</p>"""
 
 def wa_link(p, text):
@@ -1789,7 +1836,7 @@ def doctor_body(conn, mode, doctor_id=None, hospital=None, msg=""):
     <div class='big'>{'Token '+str(serving['token'])+' · '+html.escape(serving['name']) if serving else 'No patient in room'}</div>
     <p>Next tokens: {nxt}<br>Waiting: {len(state['waiting'])} · Average consultation: {state['avg']} mins</p>
     <form method="post" action="/action"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="doctor_id" value="{doctor['id']}"><input type="hidden" name="back" value="/doctor">
-    <button name="action" value="next" style="width:100%;font-size:20px;padding:16px">Next</button><br><br>
+    <button name="action" value="next" style="width:100%;font-size:17px;padding:12px">Next</button><br><br>
     <button name="action" value="complete_next" class="btn2">Complete only</button>
     <button name="action" value="absent_next" class="btn2">Absent / Skip</button></form></div>"""
 

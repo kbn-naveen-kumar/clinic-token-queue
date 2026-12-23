@@ -6,7 +6,15 @@ x average consultation time (default 7 mins, learned from completed visits).
 Reception walk-ins/fees/absent-recall, doctor Next/Complete/Absent, WhatsApp manual
 buttons, sound/voice/vibration alert on patient page. Demo queue separate; live starts empty.
 
-**Easy role landing page:** `/` shows two big cards - **Book Token as Patient
+**Compact premium interface (23 Dec 2026):** phone-first, max-width 520px, small
+top bar with logo, one-line subtitle, pill Demo/Live toggle, two compact
+horizontal role cards (~96px, icon in circle, 17px title, one-line description,
+arrow), a 3-step strip (Book from home -> Wait at home -> Come when turn) and a
+small feature list, so the landing fills a phone screen with no huge empty space.
+Patient booking, hospital login/signup, reception and doctor pages use the same
+compact cards, 44px tap-friendly buttons/inputs and smaller headings.
+
+**Easy role landing page:** `/` shows two compact cards - **Book Token as Patient
 (No login)** and **Hospital Login**. Small Demo / Live clinic toggle on the landing
 page; `?mode=live` is preserved through role links and nav toggles (default demo).
 
