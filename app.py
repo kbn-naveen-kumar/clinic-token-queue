@@ -957,7 +957,10 @@ padding:16px 10px;border-radius:16px;color:#fff;text-decoration:none;text-align:
 .modetoggle{display:flex;gap:6px;justify-content:center;margin:10px 0 2px}
 .modetoggle a{padding:7px 14px;font-size:13px}
 .qr{text-align:center}.qr svg{width:180px;height:180px;max-width:70vw}
-.hospitallink{word-break:break-all;font-weight:700}.hospname{font-size:18px;font-weight:800}"""
+.hospitallink{word-break:break-all;font-weight:700}.hospname{font-size:18px;font-weight:800}
+.sharebtns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.sharebtns a,.sharebtns button{flex:1 1 30%;padding:10px 6px;font-size:13px}
+#copy-link-status{min-height:18px;margin:2px 0 0}"""
 
 JS_ALERT = """<script>
 // iPhone: WebAudio beeps are silenced by the silent switch, so the chime is a
@@ -1092,18 +1095,102 @@ def qr_svg(url):
     except Exception:
         return ""
 
-def hospital_link_card(hospital, base=""):
+JS_SHARE = """<script>
+function copyPatientLink(btn){
+  let link=btn.getAttribute('data-link'),status=document.getElementById('copy-link-status');
+  function done(){if(status)status.textContent='Link copied. Share it with patients.'}
+  function fallback(){
+    let box=document.createElement('textarea');box.value=link;box.style.position='fixed';box.style.opacity='0';
+    document.body.appendChild(box);box.select();
+    try{document.execCommand('copy');done()}
+    catch(e){if(status)status.textContent='Copy this link: '+link}
+    document.body.removeChild(box)}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(link).then(done).catch(fallback);
+  }else{fallback()}}
+</script>"""
+
+def patient_share_text(hospital, link):
+    """WhatsApp-ready invite so patients book from home before coming."""
+    name = (hospital or {}).get("hospital_name") or "Clinic"
+    return (f"{name}\nBook your token from home: {link}\n"
+            "No need to wait in hospital. Book token, wait at home, "
+            "come when your turn.")
+
+def whatsapp_share_link(hospital, link):
+    # wa.me with no number opens WhatsApp's share/contact picker.
+    return f"https://wa.me/?text={quote(patient_share_text(hospital, link))}"
+
+def hospital_link_card(hospital, base="", mode="live"):
     if not hospital or not hospital.get("slug"):
         return ""
     link = hospital_patient_link(hospital, base)
     qr = qr_svg(link)
     qr_html = f"<div class='qr'>{qr}</div>" if qr else "<p class='small'>QR not available, share the link below.</p>"
+    share_url = html.escape(whatsapp_share_link(hospital, link), quote=True)
+    link_attr = html.escape(link, quote=True)
     return (f"<div class='card'><h3>Your patient link + QR</h3>"
-            f"<p class='small'>Print this QR in your hospital. Patient scans it, "
-            f"<b>{html.escape(hospital['hospital_name'])}</b> opens automatically - "
+            f"<p class='small'>Share this link on WhatsApp/Google so patients book from home. "
+            f"QR print for reception walk-ins. Patient opens it, "
+            f"<b>{html.escape(hospital['hospital_name'])}</b> shows automatically - "
             f"no patient login, only your doctors show.</p>{qr_html}"
-            f"<p class='hospitallink'><a href='{html.escape(link, quote=True)}'>{html.escape(link)}</a></p>"
-            f"<button class='btn2' onclick='window.print()'>Print QR</button></div>")
+            f"<p class='hospitallink'><a href='{link_attr}'>{html.escape(link)}</a></p>"
+            f"<div class='sharebtns'>"
+            f"<a class='btn' target='_blank' rel='noopener' href='{share_url}'>Share on WhatsApp</a>"
+            f"<button type='button' class='btn2' data-link='{link_attr}' "
+            f"onclick='copyPatientLink(this)'>Copy patient link</button>"
+            f"<a class='btn btn2' target='_blank' rel='noopener' "
+            f"href='/poster?mode={mode}'>Print poster</a></div>"
+            f"<p class='small ok' id='copy-link-status' aria-live='polite'></p>{JS_SHARE}</div>")
+
+def poster_page(hospital, base="", mode="live"):
+    """Clean one-page printable poster: patients scan/book from home."""
+    link = hospital_patient_link(hospital, base)
+    qr = qr_svg(link)
+    qr_html = f"<div class='poster-qr'>{qr}</div>" if qr else ""
+    area = (f"<div class='poster-area'>{html.escape(hospital['area'])}</div>"
+            if hospital.get("area") else "")
+    timing = hospital_timing(hospital)
+    details = []
+    if timing:
+        details.append(f"🕘 {html.escape(timing)}")
+    if hospital.get("phone"):
+        details.append(f"📞 {html.escape(hospital['phone'])}")
+    details_html = (f"<div class='poster-details'>{' &nbsp;·&nbsp; '.join(details)}</div>"
+                    if details else "")
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(hospital['hospital_name'])} - Book Token From Home</title>
+<style>
+*{{box-sizing:border-box}}body{{font-family:system-ui,Arial;margin:0;background:#f0fdfa;color:#134e4a}}
+.poster{{max-width:640px;margin:14px auto;background:#fff;border:3px solid #0f766e;
+border-radius:20px;padding:26px 22px;text-align:center}}
+.poster-name{{font-size:30px;font-weight:800;line-height:1.15}}
+.poster-area{{font-size:16px;color:#115e59;margin-top:4px}}
+.poster h1{{font-size:38px;line-height:1.1;margin:18px 0 8px;color:#0f766e}}
+.poster-text{{font-size:19px;line-height:1.4;margin:0 auto 16px;max-width:480px}}
+.poster-qr svg{{width:320px;height:320px;max-width:78vw}}
+.poster-link{{font-size:16px;font-weight:700;word-break:break-all;margin:14px 0 6px}}
+.poster-details{{font-size:16px;color:#115e59;margin-top:8px}}
+.poster-actions{{text-align:center;margin:14px}}
+.poster-actions button,.poster-actions a{{background:#0f766e;color:#fff;border:0;padding:12px 18px;
+border-radius:10px;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block;margin:3px}}
+.poster-actions a{{background:#ccfbf1;color:#115e59}}
+@page{{size:A4 portrait;margin:12mm}}
+@media print{{body{{background:#fff}}.poster{{margin:0 auto;max-width:100%;border-width:2px;
+page-break-inside:avoid}}.poster-actions{{display:none}}}}
+</style></head><body>
+<div class="poster">
+<div class="poster-name">🏥 {html.escape(hospital['hospital_name'])}</div>{area}
+<h1>Book Token From Home</h1>
+<p class="poster-text">No need to wait in hospital. Book token, wait at home, come when your turn.</p>
+{qr_html}
+<div class="poster-link">{html.escape(link)}</div>
+{details_html}
+</div>
+<div class="poster-actions"><button onclick="window.print()">Print poster</button>
+<a href="/hospital?mode={mode}">Back</a></div>
+</body></html>"""
 
 def hospital_banner(hospital):
     if not hospital:
@@ -1230,7 +1317,7 @@ def auth_body(role, kind, mode, msg="", values=None, hospital=None):
 
 def hospital_body(mode, hospital=None, base="", msg=""):
     banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
-    return banner + hospital_profile_card(mode, hospital, msg) + hospital_link_card(hospital, base) + f"""<div class="rolegrid">
+    return banner + hospital_profile_card(mode, hospital, msg) + hospital_link_card(hospital, base, mode) + f"""<div class="rolegrid">
 <a class="rolecard receptioncard" href="/reception?mode={mode}"><span class="icon">🛎️</span>
 <b>Reception</b><span>Walk-ins, patient list, fees, doctors</span></a>
 <a class="rolecard doctorcard" href="/doctor?mode={mode}"><span class="icon">🩺</span>
@@ -1546,6 +1633,11 @@ def application(environ, start_response):
             if not hospital_acct:
                 return redirect(f"/hospital/login?mode={mode}")
             out = page("Hospital", hospital_body(mode, hospital_acct, base), mode, "hospital", "/hospital")
+        elif path == "/poster":
+            # Poster is for the logged-in hospital only (its own link/QR).
+            if not hospital_acct:
+                return redirect(f"/hospital/login?mode={mode}")
+            out = poster_page(hospital_acct, base, mode)
         elif path == "/track":
             ctx = resolve_hospital_context(conn, mode, hospital_slug)
             mode = ctx["mode"]; hosp = ctx.get("hospital")
@@ -1637,7 +1729,7 @@ def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base=""):
     sel = shown[0]["id"] if len(shown) == 1 else None
     body = account_banner(mode, hospital["hospital_name"]) if hospital else ""
     body += hospital_profile_card(mode, hospital)
-    body += hospital_link_card(hospital, base)
+    body += hospital_link_card(hospital, base, mode)
     body += (f"<div class='card'><b>Reception</b><div class='small'>Waiting {len(all_state['waiting'])} · "
             f"Today {all_state['today_total']} · Fees pending {all_state['fees_pending']}</div>"
             f"{doctor_chips(mode, docs, sel, '/reception')}"

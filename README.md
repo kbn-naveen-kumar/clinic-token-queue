@@ -56,8 +56,17 @@ the first doctor).
 
 **Hospital own link + QR (isolation):** hospital sign-up creates a unique patient
 link from the hospital name, e.g. `/h/sunrise-hospital` (same name again gets
-`-2`, `-3`, ...). Hospital hub and Reception show **Your patient link + QR** with a
-Print QR button - print it in the hospital. Patient scans/opens the link: that
+`-2`, `-3`, ...). Hospital hub and Reception show **Your patient link + QR** with
+sharing tools so patients know about the token system and book from home before
+coming: **Share on WhatsApp** (opens WhatsApp share picker with hospital name,
+"Book your token from home", wait-at-home text and the patient link prefilled),
+**Copy patient link** (copies with "Link copied" feedback, for Google profile /
+website / status), and **Print poster** (`/poster`, hospital login required -
+clean one-page A4 poster with hospital name/area, big QR, "Book Token From
+Home", wait-at-home text, patient link, and phone/timing when set; print button
+hidden when printing). Card text says: share the link on WhatsApp/Google so
+patients book from home; QR print is for reception walk-ins. Patient
+scans/opens the link: that
 hospital name (+ area) shows automatically on the guest booking page (no patient
 login), and only that hospital's doctors
 and queue show; booking/track with another hospital's doctor is rejected. Patient
