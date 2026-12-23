@@ -1528,6 +1528,10 @@ color:#9a9a9a;text-decoration:none;font-size:11px;font-weight:700}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .bottomnav a.active{color:var(--lime)}
 .bottomnav a.active .ni{filter:drop-shadow(0 4px 8px rgba(184,241,53,.45));transform:translateY(-1px)}
+/* Bottom-nav tabs: only the selected panel shows, others hidden */
+.tabpanel{display:none}
+.tabpanel.active{display:block}
+.tabpanel[hidden]{display:none!important}
 section[id],details[id],div[id]{scroll-margin-top:14px}
 /* Prominent Hospital Login, top-right of landing + patient dashboard */
 .headtxt{flex:1;min-width:0}
@@ -2150,10 +2154,39 @@ def doctor_avatar_svg(name):
 
 JS_BOTTOMNAV = """<script>
 (function(){try{
+var TABS=['home','my-tokens','appointments','profile'];
+var ALIAS={reports:'profile',tokenpass:'my-tokens'};
 var links=document.querySelectorAll('.bottomnav a');
-function setActive(id){links.forEach(function(a){a.classList.toggle('active',a.dataset.nav===id)})}
-links.forEach(function(a){a.addEventListener('click',function(){setActive(a.dataset.nav)})});
-if(location.hash)setActive(location.hash.slice(1));
+var panels=document.querySelectorAll('.tabpanel[data-panel]');
+function tabOf(id){id=(id||'').replace(/^#/,'');if(ALIAS[id])id=ALIAS[id];
+  return TABS.indexOf(id)>=0?id:null}
+function showTab(id,updateHash){
+  id=tabOf(id)||'home';
+  panels.forEach(function(p){var on=p.dataset.panel===id;
+    p.classList.toggle('active',on);p.hidden=!on});
+  links.forEach(function(a){var on=a.dataset.nav===id;
+    a.classList.toggle('active',on);
+    if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
+  if(updateHash&&history.replaceState)history.replaceState(null,'','#'+id);
+  window.scrollTo(0,0);
+  return id}
+window.clinicShowTab=showTab;
+links.forEach(function(a){a.addEventListener('click',function(ev){
+  if(!panels.length)return; // landing page: link opens the patient tab
+  ev.preventDefault();showTab(a.dataset.nav,true)})});
+// In-page links (e.g. Reports) switch to that tab only, no long scroll.
+document.querySelectorAll("a[href^='#']").forEach(function(a){
+  if(a.closest('.bottomnav'))return;
+  var id=tabOf(a.getAttribute('href'));if(!id)return;
+  a.addEventListener('click',function(ev){if(!panels.length)return;
+    ev.preventDefault();showTab(id,true)})});
+window.addEventListener('hashchange',function(){
+  var id=tabOf(location.hash);if(id&&panels.length)showTab(id,false)});
+if(panels.length){
+  var initial=tabOf(location.hash);
+  if(!initial){var holder=document.querySelector('[data-initial-tab]');
+    initial=holder?tabOf(holder.dataset.initialTab):null}
+  showTab(initial||'home',false)}
 try{localStorage.removeItem('clinicQuickBookV1')}catch(e){}
 var last=null;try{last=JSON.parse(localStorage.getItem('clinicLastToken')||'null')}catch(e){}
 var box=document.getElementById('my-last-token');
@@ -2174,7 +2207,8 @@ def bottom_nav(mode, hospital_slug="", active="home", on_patient=True):
     out = "<nav class='bottomnav' aria-label='Main'>"
     for key, icon, label, url in items:
         cls = " class='active'" if key == active else ""
-        out += f"<a{cls} data-nav='{key}' href='{url}'><span class='ni'>{icon}</span><span data-i18n='{key}'>{label}</span></a>"
+        cur = " aria-current='page'" if key == active else ""
+        out += f"<a{cls} data-nav='{key}'{cur} href='{url}'><span class='ni'>{icon}</span><span data-i18n='{key}'>{label}</span></a>"
     return out + "</nav>" + JS_BOTTOMNAV
 
 
@@ -2402,7 +2436,8 @@ def hospital_reports_card(mode, hospital, reports_msg=""):
 
 def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
                  hospital=None, hospitals=None, needs_select=False,
-                 reports_phone="", reports_msg="", clear_last_token=False):
+                 reports_phone="", reports_msg="", clear_last_token=False,
+                 initial_tab=""):
     body = account_banner(mode, f"Hello {account['name']}") if account else ""
     if needs_select:
         body += "<div class='card'><h3>Select hospital</h3>"
@@ -2469,11 +2504,22 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
             f"<span class='avail{avail_cls}'><i></i><span data-i18n='{avail_key}'>{avail_txt}</span></span></span></label>")
     slug = html.escape(hospital.get("slug") or "", quote=True)
     body += hospital_banner(hospital)
-    if msg:
-        body += f"<div class='card {'ok' if any(w in msg for w in ('sent','cancelled','booked')) else 'err'}'>{html.escape(msg)}</div>"
+    # Bottom-nav tabs: each panel shows only its own section.
+    if initial_tab not in ("home", "my-tokens", "appointments", "profile"):
+        initial_tab = ("my-tokens" if booked else
+                       "profile" if (reports_phone or reports_msg) else "home")
+    msg_html = (f"<div class='card {'ok' if any(w in msg for w in ('sent','cancelled','booked')) else 'err'}'>"
+                f"{html.escape(msg)}</div>") if msg else ""
+    def panel_msg(tab):
+        return msg_html if initial_tab == tab else ""
+    def panel_attrs(tab):
+        return (f"class='tabpanel{' active' if initial_tab == tab else ''}' "
+                f"data-panel='{tab}' id='{tab}'"
+                f"{'' if initial_tab == tab else ' hidden'}")
+    tokenpass = ""
     if booked:
         p, c = booked
-        body += f"""<div class='card' id='tokenpass'><div class='small'><span class='livedot'></span><span data-i18n='yourToken'>Your token</span> / ನಿಮ್ಮ ಟೋಕನ್</div><div class='big'><span class='tokennum'>{p['token']}</span></div>
+        tokenpass = f"""<div class='card' id='tokenpass'><div class='small'><span class='livedot'></span><span data-i18n='yourToken'>Your token</span> / ನಿಮ್ಮ ಟೋಕನ್</div><div class='big'><span class='tokennum'>{p['token']}</span></div>
         <div><b data-i18n='hospital'>Hospital:</b> {html.escape(hospital_label({'hospital_name': p.get('hospital_name') or hospital['hospital_name'], 'area': p.get('hospital_area') or hospital.get('area')}))}<br><b data-i18n='doctor'>Doctor:</b> {html.escape(doctor_label(p))}<br><b data-i18n='ahead'>Patients ahead:</b> {c['ahead']}<br><b data-i18n='approxTurn'>Approx your turn:</b> {fmt_time(c['turn'])}<br>
         <b data-i18n='distance'>Distance:</b> {p['distance_km']:g} km · <b>Travel approx:</b> {p['travel_mins']} mins<br>
         <b data-i18n='leaveHome'>Please leave home by:</b> {fmt_time(c['leave'])}</div>
@@ -2485,7 +2531,9 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     opts = doctor_options(state["doctors"], doctor["id"])
     hospital_lat = repr(float(hospital["latitude"])) if hospital.get("latitude") is not None else "null"
     hospital_lng = repr(float(hospital["longitude"])) if hospital.get("longitude") is not None else "null"
-    body += f"""<div class='langtoggle' role='group' aria-label='Language'><button type='button' id='lang-en' onclick="setClinicLang('en')">English</button><button type='button' id='lang-kn' onclick="setClinicLang('kn')">ಕನ್ನಡ</button></div><div id="home"></div><div class='stat now nowcard'><div class='nowlabel'><span data-i18n='nowServing'>NOW SERVING</span> <span class='livepill'><span class='livedot'></span>LIVE</span><span class='small'>Live queue · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
+    body += f"""<div class='langtoggle' role='group' aria-label='Language'><button type='button' id='lang-en' onclick="setClinicLang('en')">English</button><button type='button' id='lang-kn' onclick="setClinicLang('kn')">ಕನ್ನಡ</button></div>
+    <div data-initial-tab="{initial_tab}"></div>
+    <section {panel_attrs('home')}>{panel_msg('home')}<div class='stat now nowcard'><div class='nowlabel'><span data-i18n='nowServing'>NOW SERVING</span> <span class='livepill'><span class='livedot'></span>LIVE</span><span class='small'>Live queue · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
     <div class='nowmain'><div><div class='nowtoken'>Token <span class='tokennum'>{serving}</span></div>
     <div class='small'>{html.escape(doctor_label(doctor))} · {doctor_status(doctor)} · Consultation · ಈಗಿನ ಟೋಕನ್</div>
     <span class='timepill'>🕘 {fmt_time(now())}</span></div>
@@ -2508,12 +2556,11 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required onchange="setDistance(this.value)"></div>
     <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" value="5" placeholder="Auto"></div></div></details>
     <div class="bookbar"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit" data-i18n='bookToken'{' disabled' if doctor_on_leave(doctor) else ''}>Book Token ›</button></div>
-    </form>{JS_LOCATION}{JS_QUICK}</div>
-    <div class='sectiontitle' id="appointments"><span data-i18n='doctorQueue'>🩺 Doctor queue</span><span class='small' data-i18n='allDoctors'>Appointments · All doctors</span></div>
-    <div class='card queuecard'>{board}
-    <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='reports'>Reports</b><br><span class='small'>Blood test, X-ray, prescription reports</span></span><span class='arrow'>›</span></a></div>
-    <div class='sectiontitle' id="my-tokens"><span data-i18n='my-tokens'>🎟 My Tokens</span><span class='small' data-i18n='yourBooked'>Your booked token</span></div>
-    <div class='card'>{'<div><b>Token ' + str(booked[0]['token']) + '</b> · ' + html.escape(doctor_label(booked[0])) + ' · ' + html.escape(booked[0]['status']) + '</div><p>' + (cancel_form(mode, slug, booked[0]['doctor_id'], booked[0]['token'], booked[0]['phone']) if booked[0]['status'] in ('waiting','serving') else '') + '</p>' if booked else '<div id="my-last-token" class=\'small\'>No token booked on this phone yet. Book above, your token will show here.</div>'}
+    </form>{JS_LOCATION}{JS_QUICK}</div></section>
+    <section {panel_attrs('my-tokens')}>{panel_msg('my-tokens')}
+    <div class='sectiontitle'><span data-i18n='my-tokens'>🎟 My Tokens</span><span class='small' data-i18n='yourBooked'>Your booked token</span></div>
+    {tokenpass}
+    <div class='card'>{'<div><b>Token ' + str(booked[0]['token']) + '</b> · ' + html.escape(doctor_label(booked[0])) + ' · ' + html.escape(booked[0]['status']) + '</div><p>' + (cancel_form(mode, slug, booked[0]['doctor_id'], booked[0]['token'], booked[0]['phone']) if booked[0]['status'] in ('waiting','serving') else '') + '</p>' if booked else '<div id="my-last-token" class=\'small\'>No token booked on this phone yet. Book on Home, your token will show here.</div>'}
     <details><summary data-i18n='trackToken'>Track token</summary><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
     <label>Select doctor</label><select name="doctor_id">{opts}</select>
     <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></details>
@@ -2524,8 +2571,12 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <div class="grid"><input name="token" type="number" required placeholder="Token number">
     <input name="phone" type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{{9}}" required placeholder="10 digit mobile"></div>
     <button type="submit" class="cancelbtn" data-i18n='cancelToken'>Cancel Token</button></form></details>
-    {'<script>try{localStorage.removeItem(\'clinicLastToken\')}catch(e){}</script>' if clear_last_token else ''}</div>
-    <div class='sectiontitle' id="profile"><span data-i18n='profile'>👤 Profile</span><span class='small' data-i18n='thisBooking'>This booking</span></div>
+    {'<script>try{localStorage.removeItem(\'clinicLastToken\')}catch(e){}</script>' if clear_last_token else ''}</div></section>
+    <section {panel_attrs('appointments')}>{panel_msg('appointments')}
+    <div class='sectiontitle'><span data-i18n='doctorQueue'>🩺 Doctor queue</span><span class='small' data-i18n='allDoctors'>Appointments · All doctors</span></div>
+    <div class='card queuecard'>{board}</div></section>
+    <section {panel_attrs('profile')}>{panel_msg('profile')}
+    <div class='sectiontitle'><span data-i18n='profile'>👤 Profile</span><span class='small' data-i18n='thisBooking'>This booking</span></div>
     <div class='card'><div class='profilegrid'>
     <div class='small'>Name<b id="profile-name">{html.escape(booked[0]['name']) if booked else 'Book a token first'}</b></div>
     <div class='small'>Mobile<b id="profile-phone">{html.escape(booked[0]['phone']) if booked else 'Book a token first'}</b></div>
@@ -2534,8 +2585,8 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     </div><p class='small'>No patient login. Your details show here only after you book a token.</p>
     <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='myReports'>My Reports</b><br><span class='small'>View or download your reports</span></span><span class='arrow'>›</span></a></div>
     {reports_section(conn, mode, hospital, slug, reports_phone, reports_msg,
-                    booked[0]['phone'] if booked else '', booked[0]['name'] if booked else '')}
-    {JS_LANG}{bottom_nav(mode, slug)}"""
+                    booked[0]['phone'] if booked else '', booked[0]['name'] if booked else '')}</section>
+    {JS_LANG}{bottom_nav(mode, slug, active=initial_tab)}"""
     return body
 
 def staff_allowed(environ, mode):
@@ -2565,14 +2616,16 @@ def application(environ, start_response):
         start_response("303 See Other", [("Location", loc)] + (headers or []))
         return [b""]
     def patient_page(body_mode, ctx, msg="", booked=None, doc_id=None,
-                     reports_phone="", reports_msg="", clear_last_token=False):
+                     reports_phone="", reports_msg="", clear_last_token=False,
+                     initial_tab=""):
         hosp = ctx.get("hospital")
         return page("Clinic Token Queue",
                     patient_body(conn, body_mode, msg, booked, doc_id, patient_acct,
                                  hospital=hosp, hospitals=ctx.get("hospitals"),
                                  needs_select=ctx.get("needs_select", False),
                                  reports_phone=reports_phone, reports_msg=reports_msg,
-                                 clear_last_token=clear_last_token),
+                                 clear_last_token=clear_last_token,
+                                 initial_tab=initial_tab),
                     body_mode, "patient", "/patient",
                     hospital_slug=hosp.get("slug") if hosp else None)
     try:
@@ -2724,9 +2777,11 @@ def application(environ, start_response):
                         out = patient_page(
                             mode, ctx,
                             f"Token {gone['token']} cancelled. Queue updated.",
-                            doc_id=gone["doctor_id"], clear_last_token=True)
+                            doc_id=gone["doctor_id"], clear_last_token=True,
+                            initial_tab="my-tokens")
                     except ValueError as e:
-                        out = patient_page(mode, ctx, str(e), doc_id=doctor_id)
+                        out = patient_page(mode, ctx, str(e), doc_id=doctor_id,
+                                           initial_tab="my-tokens")
             elif path == "/book":
                 ctx = resolve_hospital_context(conn, mode, hospital_slug)
                 mode = ctx["mode"]; hosp = ctx.get("hospital")

@@ -68,10 +68,13 @@ Next Token cards, **Select Doctor** horizontal cards with illustrated sample
 doctor avatars (inline SVG male/female, no real photos; Dr. Priya/Sneha female,
 others male) and Available/Busy dot, Quick Book name/mobile/email, Allow
 location row. Bottom navigation **Home / My Tokens / Appointments / Profile**
-(active lime): Home = patient dashboard, My Tokens = last booked token saved on
-phone (localStorage) + Track token, Appointments = doctor queue, Profile =
-empty "Book a token first" prompt until a token is booked in this session,
-then that booking's name/mobile/email + hospital info. The Book Token button
+(active lime) is a real tab bar — tapping a tab shows **only that section**
+and hides the others, then scrolls to the top (not one long page with
+everything): Home = dashboard + Select Doctor + Quick Book only, My Tokens =
+booked token pass / last token saved on phone (localStorage) + Track token +
+Cancel Token only, Appointments = doctor queue only, Profile = booking
+details ("Book a token first" until booked) + Reports/Previous History only.
+Booking or tracking a token opens My Tokens; `#reports` opens Profile. The Book Token button
 is inside the Quick Book card (not fixed), so it never covers the fields;
 only the bottom nav is fixed and the page reserves 92px + safe-area bottom
 padding so the last card scrolls clear of it.
