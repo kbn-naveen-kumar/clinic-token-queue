@@ -14,6 +14,15 @@ small feature list, so the landing fills a phone screen with no huge empty space
 Patient booking, hospital login/signup, reception and doctor pages use the same
 compact cards, 44px tap-friendly buttons/inputs and smaller headings.
 
+**Soft 3D animations (23 Dec 2026):** CSS-only (transform/opacity, phone-light)
+floating gradient blobs behind the page, logo gentle float/tilt, cards fade-up
+with stagger, role cards lift/tilt on hover with a shine sweep and press scale,
+icon circles with soft 3D shadow/gradient float, 3-step numbers bounce lightly,
+live green dot pulse, token number pop with pulse ring, doctor rows slide in,
+button shine/press, and booking-success token card flip/pop. Small pointer-tilt
+JS on role cards runs only for mouse/pen (hover + fine pointer); touch and
+`prefers-reduced-motion` disable animations/tilt. Compact layout unchanged.
+
 **Easy role landing page:** `/` shows two compact cards - **Book Token as Patient
 (No login)** and **Hospital Login**. Small Demo / Live clinic toggle on the landing
 page; `?mode=live` is preserved through role links and nav toggles (default demo).

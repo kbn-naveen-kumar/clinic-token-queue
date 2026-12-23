@@ -998,7 +998,92 @@ background:#ccfbf1;color:#0f766e;font-size:12px;font-weight:800}
 display:grid;place-items:center;background:#e0f7f2;font-size:17px}
 .feat b{display:block;font-size:13.5px}.feat span{font-size:12px;color:#3f6f6a}
 details summary{cursor:pointer;padding:6px 0;font-weight:650}
+/* soft 3D animations: CSS only, transform/opacity, phone-light */
+body{overflow-x:hidden}
+.blobs{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+.blob{position:absolute;border-radius:46% 54% 58% 42%/52% 44% 56% 48%;opacity:.45;
+will-change:transform;animation:blobfloat 10s ease-in-out infinite alternate}
+.blob.b1{width:170px;height:170px;left:-70px;top:-50px;
+background:radial-gradient(circle at 32% 28%,#99f6e4,#14b8a6 72%)}
+.blob.b2{width:130px;height:130px;right:-55px;top:150px;animation-duration:12s;animation-delay:-4s;
+background:radial-gradient(circle at 32% 28%,#bae6fd,#38bdf8 74%)}
+.blob.b3{width:100px;height:100px;left:-40px;bottom:60px;animation-duration:11s;animation-delay:-7s;
+background:radial-gradient(circle at 32% 28%,#fbcfe8,#f472b6 76%);opacity:.32}
+@keyframes blobfloat{from{transform:translate3d(0,0,0) rotate(0deg) scale(1)}
+to{transform:translate3d(16px,22px,0) rotate(14deg) scale(1.07)}}
+.wrap{position:relative;z-index:1}
+.logo{animation:logofloat 3.4s ease-in-out infinite;
+box-shadow:0 8px 18px rgba(15,118,110,.32),inset 0 2px 3px rgba(255,255,255,.55),inset 0 -4px 7px rgba(0,0,0,.16)}
+@keyframes logofloat{0%,100%{transform:perspective(300px) rotateX(6deg) rotateY(-8deg) translateY(0)}
+50%{transform:perspective(300px) rotateX(-5deg) rotateY(8deg) translateY(-3px)}}
+@keyframes fadeup{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+.card{animation:fadeup .45s ease both}
+.wrap>.card:nth-of-type(3){animation-delay:.05s}.wrap>.card:nth-of-type(4){animation-delay:.11s}
+.wrap>.card:nth-of-type(5){animation-delay:.17s}.wrap>.card:nth-of-type(6){animation-delay:.23s}
+.rolegrid{perspective:700px}
+.rolecard{position:relative;overflow:hidden;transform-style:preserve-3d;
+transition:transform .18s ease,box-shadow .18s ease;animation:fadeup .5s ease both;
+box-shadow:0 14px 28px rgba(10,70,90,.22),inset 0 2px 3px rgba(255,255,255,.45),inset 0 -8px 14px rgba(0,0,0,.14)}
+.rolecard:nth-child(2){animation-delay:.09s}
+.rolecard::after,button::after,.btn::after{content:"";position:absolute;top:0;left:-70%;width:45%;height:100%;
+background:linear-gradient(100deg,transparent,rgba(255,255,255,.38),transparent);
+transform:skewX(-18deg);transition:left .55s ease;pointer-events:none}
+@media(hover:hover){.rolecard:hover{transform:translateY(-3px) rotateX(2.5deg);
+box-shadow:0 20px 34px rgba(10,70,90,.26),inset 0 2px 3px rgba(255,255,255,.5),inset 0 -8px 14px rgba(0,0,0,.14)}
+.rolecard:hover::after,button:hover::after,.btn:hover::after{left:125%}}
+.rolecard:active{transform:scale(.98)}
+.rolecard .icon{background:radial-gradient(circle at 32% 26%,rgba(255,255,255,.65),rgba(255,255,255,.18) 68%);
+box-shadow:0 8px 16px rgba(0,0,0,.18),inset 0 2px 4px rgba(255,255,255,.7),inset 0 -5px 8px rgba(0,0,0,.14);
+animation:iconfloat 3s ease-in-out infinite;transform:translateZ(22px)}
+.rolecard:nth-child(2) .icon{animation-delay:-1.5s}
+@keyframes iconfloat{0%,100%{transform:translateZ(22px) translateY(0) rotate(-2deg)}
+50%{transform:translateZ(22px) translateY(-4px) rotate(3deg)}}
+.rolecard .arrow{transition:transform .18s ease}.rolecard:active .arrow{transform:translateX(3px)}
+button,.btn{position:relative;overflow:hidden;transition:transform .14s ease,box-shadow .14s ease}
+button:active,.btn:active{transform:scale(.96)}
+.step .n{box-shadow:0 5px 10px rgba(20,184,166,.28),inset 0 2px 3px #fff;
+animation:stepbounce 2.4s ease-in-out infinite}
+.step:nth-of-type(3) .n{animation-delay:.35s}.step:nth-of-type(5) .n{animation-delay:.7s}
+@keyframes stepbounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+.feat .fi{background:radial-gradient(circle at 32% 26%,#fff,#ccfbf1 72%);
+box-shadow:0 6px 12px rgba(15,118,110,.16),inset 0 -4px 6px rgba(15,118,110,.12)}
+.livedot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#22c55e;
+margin-right:5px;vertical-align:1px;animation:livepulse 1.6s ease-out infinite}
+@keyframes livepulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.45)}100%{box-shadow:0 0 0 8px rgba(34,197,94,0)}}
+.tokennum{display:inline-block;padding:2px 14px;border-radius:999px;color:#0b5f57;
+background:radial-gradient(circle at 32% 24%,#fff,#99f6e4 78%);
+box-shadow:0 8px 18px rgba(20,184,166,.3),inset 0 2px 3px #fff,inset 0 -5px 8px rgba(15,118,110,.18);
+animation:tokenpop .65s cubic-bezier(.2,1.6,.4,1) both,pulsering 2s ease-out .7s infinite}
+@keyframes tokenpop{0%{opacity:0;transform:scale(.55) rotateX(55deg)}100%{opacity:1;transform:scale(1) rotateX(0)}}
+@keyframes pulsering{0%{box-shadow:0 8px 18px rgba(20,184,166,.3),0 0 0 0 rgba(20,184,166,.35)}
+100%{box-shadow:0 8px 18px rgba(20,184,166,.3),0 0 0 12px rgba(20,184,166,0)}}
+@keyframes slidein{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:translateX(0)}}
+.docline{animation:slidein .4s ease both}
+.docline:nth-of-type(4){animation-delay:.06s}.docline:nth-of-type(5){animation-delay:.12s}
+.docline:nth-of-type(6){animation-delay:.18s}.docline:nth-of-type(7){animation-delay:.24s}
+.docline:nth-of-type(8){animation-delay:.3s}
+#tokenpass{transform-origin:50% 0;animation:tokenflip .7s cubic-bezier(.2,1.35,.4,1) both;
+border-color:#5eead4;box-shadow:0 16px 32px rgba(15,118,110,.18),inset 0 2px 3px #fff}
+@keyframes tokenflip{0%{opacity:0;transform:perspective(700px) rotateX(-38deg) translateY(16px) scale(.96)}
+100%{opacity:1;transform:perspective(700px) rotateX(0) translateY(0) scale(1)}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
 p{margin:7px 0}"""
+
+JS_TILT = """<script>
+// Gentle pointer tilt on role cards; mouse/pen only, off for touch + reduced motion.
+(function(){try{
+if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+if(!window.matchMedia('(hover:hover) and (pointer:fine)').matches)return;
+document.querySelectorAll('.rolecard').forEach(function(card){
+card.addEventListener('pointermove',function(e){
+if(e.pointerType==='touch')return;
+var r=card.getBoundingClientRect();
+var x=(e.clientX-r.left)/r.width-.5, y=(e.clientY-r.top)/r.height-.5;
+card.style.transform='perspective(700px) rotateY('+(x*7)+'deg) rotateX('+(-y*7)+'deg) translateY(-3px)'});
+card.addEventListener('pointerleave',function(){card.style.transform=''})});
+}catch(e){}})();
+</script>"""
 
 JS_ALERT = """<script>
 // iPhone: WebAudio beeps are silenced by the silent switch, so the chime is a
@@ -1112,7 +1197,7 @@ def page(title, body, mode, role="landing", path="/", hospital_slug=None):
                f'<a class="btn{" btn2" if mode != "live" else ""}" href="{path}?mode=live">Live clinic</a></div></div>')
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{CSS}</style></head>
-<body><div class="wrap"><header><div class="logo">+</div><div><h1>Clinic Token Queue</h1><div class="subtitle">Wait at home, come when your turn</div></div></header>
+<body><div class="blobs" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div><div class="wrap"><header><div class="logo">+</div><div><h1>Clinic Token Queue</h1><div class="subtitle">Wait at home, come when your turn</div></div></header>
 {nav}
 {body}</div></body></html>"""
 
@@ -1305,7 +1390,7 @@ def landing_body(mode):
 <div class="feat"><span class="fi">🔔</span><div><b>Sound alert when turn is near</b><span>Wait at home, come only once</span></div></div>
 <div class="feat"><span class="fi">✉️</span><div><b>Confirmation mail</b><span>Token, doctor and leave-home time</span></div></div>
 </div>
-<p class="small" style="text-align:center">{note}</p>"""
+<p class="small" style="text-align:center">{note}</p>{JS_TILT}"""
 
 def account_banner(mode, label):
     return (f"<div class='card'><div class='row' style='border:0;padding:0'>"
@@ -1369,7 +1454,7 @@ def hospital_body(mode, hospital=None, base="", msg=""):
 <span class="txt"><b>Reception</b><span class="desc">Walk-ins · patient list · fees · doctors</span></span><span class="arrow">›</span></a>
 <a class="rolecard doctorcard" href="/doctor?mode={mode}"><span class="icon">🩺</span>
 <span class="txt"><b>Doctor</b><span class="desc">Call next patient for your queue</span></span><span class="arrow">›</span></a>
-</div><p class="small" style="text-align:center">{'Demo sample queue' if mode == 'demo' else 'Live clinic'}</p>"""
+</div><p class="small" style="text-align:center">{'Demo sample queue' if mode == 'demo' else 'Live clinic'}</p>{JS_TILT}"""
 
 def wa_link(p, text):
     return f"https://wa.me/91{p['phone']}?text={quote(text)}"
@@ -1417,15 +1502,15 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
                   f"Now token {now_tok} · Waiting {len(ds['waiting'])}</div>")
     slug = html.escape(hospital.get("slug") or "", quote=True)
     body += hospital_banner(hospital)
-    body += (f"<div class='card'><div class='small'>Now serving / ಈಗಿನ ಟೋಕನ್ · {html.escape(doctor_label(doctor))}</div>"
-            f"<div class='big'>Token {serving}</div>"
+    body += (f"<div class='card'><div class='small'><span class='livedot'></span>Now serving / ಈಗಿನ ಟೋಕನ್ · {html.escape(doctor_label(doctor))}</div>"
+            f"<div class='big'>Token <span class='tokennum'>{serving}</span></div>"
             f"<div class='small'>Waiting: {len(state['waiting'])} · Today total: {state['today_total']} · "
             f"{'Demo sample queue' if mode=='demo' else 'Live clinic'}</div>{board}</div>")
     if msg:
         body += f"<div class='card {'ok' if 'sent' in msg else 'err'}'>{html.escape(msg)}</div>"
     if booked:
         p, c = booked
-        body += f"""<div class='card' id='tokenpass'><div class='small'>Your token / ನಿಮ್ಮ ಟೋಕನ್</div><div class='big'>{p['token']}</div>
+        body += f"""<div class='card' id='tokenpass'><div class='small'><span class='livedot'></span>Your token / ನಿಮ್ಮ ಟೋಕನ್</div><div class='big'><span class='tokennum'>{p['token']}</span></div>
         <div><b>Hospital:</b> {html.escape(hospital_label({'hospital_name': p.get('hospital_name') or hospital['hospital_name'], 'area': p.get('hospital_area') or hospital.get('area')}))}<br><b>Doctor:</b> {html.escape(doctor_label(p))}<br><b>Patients ahead:</b> {c['ahead']}<br><b>Approx your turn:</b> {fmt_time(c['turn'])}<br>
         <b>Distance:</b> {p['distance_km']:g} km · <b>Travel approx:</b> {p['travel_mins']} mins<br>
         <b>Please leave home by:</b> {fmt_time(c['leave'])}</div>
