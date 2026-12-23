@@ -380,10 +380,74 @@ def _valid_mobile(phone):
 
 # ---------- Patient reports ----------
 DEMO_SAMPLE_REPORTS = [
-    {"title": "Blood Test Report", "report_date": "2026-12-20", "kind": "PDF"},
-    {"title": "X-Ray Report", "report_date": "2026-12-15", "kind": "Photo"},
-    {"title": "Prescription", "report_date": "2026-12-10", "kind": "Photo"},
+    {"slug": "blood-test-report", "title": "Blood Test Report",
+     "report_date": "2026-12-20", "kind": "PDF",
+     "subtitle": "Complete Blood Count (CBC) - dummy values",
+     "columns": ("Test", "Result", "Reference"),
+     "rows": [("Hemoglobin", "13.8 g/dL", "13.0 - 17.0"),
+              ("WBC Count", "7,200 /uL", "4,000 - 11,000"),
+              ("Platelets", "2.45 lakh/uL", "1.5 - 4.5 lakh"),
+              ("RBC Count", "4.9 million/uL", "4.5 - 5.5 million"),
+              ("Fasting Sugar", "94 mg/dL", "70 - 99"),
+              ("Cholesterol", "168 mg/dL", "Below 200")],
+     "notes": ["Impression: All dummy values are within the sample range.",
+               "This is sample data only, not a real medical report."]},
+    {"slug": "x-ray-report", "title": "X-Ray Report",
+     "report_date": "2026-12-15", "kind": "Photo",
+     "subtitle": "Chest X-Ray PA View - dummy image and findings",
+     "columns": ("Finding", "Sample result", ""),
+     "rows": [("Lungs", "Clear (sample)", ""),
+              ("Heart size", "Normal (sample)", ""),
+              ("Bones", "No fracture seen (sample)", ""),
+              ("Impression", "Normal chest X-ray (sample)", "")],
+     "notes": ["Dummy X-ray image for demo only.",
+               "This is sample data only, not a real medical report."]},
+    {"slug": "prescription", "title": "Prescription",
+     "report_date": "2026-12-10", "kind": "Photo",
+     "subtitle": "Dummy medicines - do not use",
+     "columns": ("Medicine (sample)", "How to take", "Days"),
+     "rows": [("Tab. Paracetamol 500 mg", "1 tablet, morning + night, after food", "3 days"),
+              ("Tab. Cetirizine 10 mg", "1 tablet at night", "5 days"),
+              ("ORS Sachet", "1 sachet in 1 litre water, sip slowly", "2 days"),
+              ("Vitamin C 500 mg", "1 tablet in the morning", "7 days")],
+     "notes": ["Advice (sample): Drink more water and take rest.",
+               "Dummy prescription for demo only. Do not take these medicines."]},
 ]
+
+def sample_report(slug):
+    return next((r for r in DEMO_SAMPLE_REPORTS if r["slug"] == slug), None)
+
+def sample_report_pdf(report):
+    """Small valid one-page PDF with the dummy sample content."""
+    lines = ["SAMPLE REPORT - DUMMY DATA ONLY", report["title"],
+             f"Date: {report['report_date']}", report["subtitle"], "",
+             " | ".join(c for c in report["columns"] if c)]
+    lines += [" | ".join(c for c in row if c) for row in report["rows"]]
+    lines += [""] + report["notes"]
+    def esc(t):
+        return t.replace("\\", "/").replace("(", "[").replace(")", "]")
+    stream = ["BT /F1 20 Tf 48 780 Td (%s) Tj" % esc(lines[0]),
+              "/F1 16 Tf 0 -30 Td (%s) Tj" % esc(lines[1]), "/F1 11 Tf"]
+    for line in lines[2:]:
+        stream.append("0 -20 Td (%s) Tj" % esc(line))
+    stream.append("ET")
+    content = "\n".join(stream).encode("latin-1", "replace")
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content)]
+    out = bytearray(b"%PDF-1.4\n"); offsets = []
+    for i, obj in enumerate(objs, 1):
+        offsets.append(len(out)); out += b"%d 0 obj\n%s\nendobj\n" % (i, obj)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    for off in offsets:
+        out += b"%010d 00000 n \n" % off
+    out += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF"
+            % (len(objs) + 1, xref))
+    return bytes(out)
 
 def _report_kind(data, ext):
     """Check file signature so renamed files cannot slip through."""
@@ -1446,8 +1510,18 @@ white-space:nowrap;box-shadow:0 0 0 3px rgba(184,241,53,.14),0 10px 22px rgba(18
 .profilegrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .profilegrid .small b{display:block;color:#fff;font-size:13.5px;overflow-wrap:anywhere}
 /* Reports (patient) black + lime */
-.reportcard{display:flex;gap:10px;align-items:center;background:#161616;border:1px solid #2a2a2a;
+.reportcard{position:relative;display:flex;gap:10px;align-items:center;background:#161616;border:1px solid #2a2a2a;
 border-radius:15px;padding:10px;margin:7px 0}
+.reportcardlink{position:absolute;inset:0;border-radius:15px;z-index:1}
+.reportcard:active{border-color:var(--lime);transform:scale(.99)}
+.reportchev{color:var(--lime);font-size:22px;font-weight:900}
+.reportactions{position:relative;z-index:2}
+.samplepaper{background:#fff;color:#17200a;border-radius:16px;padding:18px;margin-top:12px;overflow:hidden}
+.samplepaper h3{color:#17200a;margin:4px 0}.samplepaper .small{color:#5b6650}
+.sampletable{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
+.sampletable th,.sampletable td{border-bottom:1px solid #dfe6cf;padding:8px 6px;text-align:left;vertical-align:top}
+.sampletable th{background:#eef7d8}.samplexray{display:block;width:100%;max-width:340px;margin:10px auto;border-radius:14px}
+.sampleactions{display:flex;gap:8px;margin-top:12px}.sampleactions a{flex:1;text-align:center}
 .reporticon{flex:0 0 44px;width:44px;height:44px;border-radius:13px;display:grid;place-items:center;
 background:#223304;color:var(--lime);font-size:21px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
 .reportinfo{flex:1;min-width:0}.reportinfo b{display:block;color:#fff;font-size:14px;overflow-wrap:anywhere}
@@ -2129,12 +2203,58 @@ def _history_report_card(r, phone, mode, slug):
     size_kb = max(1, round((r["size"] or 0) / 1024))
     base_q = (f"id={r['id']}&phone={html.escape(phone, quote=True)}"
               f"&mode={mode}&hospital={slug}")
-    return f"""<div class='reportcard'><div class='reporticon'>{icon}</div>
+    return f"""<div class='reportcard'><a class='reportcardlink' target='_blank' rel='noopener' href='/reports/file?{base_q}' aria-label='Open {html.escape(r['title'], quote=True)} report'></a><div class='reporticon'>{icon}</div>
     <div class='reportinfo'><b>{html.escape(r['title'])}</b>
     <span>{html.escape(r['report_date'])} · {size_kb} KB</span>
     <div class='reportactions'><a class='btn' target='_blank' rel='noopener' href='/reports/file?{base_q}'>View</a>
     <a class='btn btn2' href='/reports/file?{base_q}&download=1'>Download</a>
-    </div></div></div>"""
+    </div></div><span class='reportchev' aria-hidden='true'>›</span></div>"""
+
+
+def _sample_report_card(r):
+    icon = "📄" if r["kind"] == "PDF" else "🖼"
+    href = f"/reports/sample?sample={r['slug']}"
+    file_href = f"/reports/sample/file?sample={r['slug']}"
+    return f"""<div class='reportcard'><a class='reportcardlink' href='{href}' aria-label='Open sample {html.escape(r['title'], quote=True)}'></a><div class='reporticon'>{icon}</div>
+    <div class='reportinfo'><b>{html.escape(r['title'])} <span class='samplebadge'>SAMPLE</span></b>
+    <span>{html.escape(r['report_date'])} · {r['kind']} report · Tap to open</span>
+    <div class='reportactions'><a class='btn' href='{href}'>View</a>
+    <a class='btn btn2' href='{file_href}&download=1'>Download</a>
+    </div></div><span class='reportchev' aria-hidden='true'>›</span></div>"""
+
+def _sample_xray_svg():
+    ribs = "".join(
+        f"<path d='M160 {y} Q{160-w} {y+16} {160-w-28} {y+42}' fill='none' stroke='#d7e6f5' stroke-width='7' stroke-linecap='round'/>"
+        f"<path d='M160 {y} Q{160+w} {y+16} {160+w+28} {y+42}' fill='none' stroke='#d7e6f5' stroke-width='7' stroke-linecap='round'/>"
+        for y, w in [(92,58),(122,72),(152,82),(182,88),(212,86)])
+    return ("<svg class='samplexray' viewBox='0 0 320 330' role='img' "
+            "aria-label='Dummy chest X-ray image'>"
+            "<rect width='320' height='330' rx='16' fill='#07111d'/>"
+            "<ellipse cx='105' cy='175' rx='68' ry='118' fill='#13283d'/>"
+            "<ellipse cx='215' cy='175' rx='68' ry='118' fill='#13283d'/>"
+            + ribs +
+            "<rect x='151' y='58' width='18' height='230' rx='8' fill='#e8f1fa'/>"
+            "<path d='M160 205 Q205 220 202 278 Q176 302 145 282 Q132 235 160 205Z' fill='#8fb6d9' opacity='.85'/>"
+            "<text x='160' y='318' text-anchor='middle' fill='#b8f135' font-size='15' font-weight='bold'>SAMPLE X-RAY</text></svg>")
+
+def sample_report_body(report):
+    head = "".join(f"<th>{html.escape(c)}</th>" for c in report["columns"] if c)
+    rows = ""
+    for row in report["rows"]:
+        cells = [c for c in row if c]
+        rows += "<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in cells) + "</tr>"
+    notes = "".join(f"<p class='small'>{html.escape(n)}</p>" for n in report["notes"])
+    image = _sample_xray_svg() if report["slug"] == "x-ray-report" else ""
+    file_href = f"/reports/sample/file?sample={report['slug']}"
+    return f"""<div class='card'><a class='btn btn2' href='/patient?mode=demo#reports'>‹ Back to Reports</a>
+    <div class='samplepaper'><span class='samplebadge'>SAMPLE</span>
+    <h3>{html.escape(report['title'])}</h3>
+    <p class='small'>Date: {html.escape(report['report_date'])} · {html.escape(report['subtitle'])}</p>
+    <p class='small'><b>Patient:</b> Sample Patient · <b>Hospital:</b> City Care Clinic (Demo)</p>
+    {image}<table class='sampletable'><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>
+    {notes}<p class='small'><b>SAMPLE dummy report only. Not for medical use.</b></p></div>
+    <div class='sampleactions'><a class='btn' target='_blank' rel='noopener' href='{file_href}'>View</a>
+    <a class='btn btn2' href='{file_href}&download=1'>Download</a></div></div>"""
 
 def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
     """Previous History: Reports / Prescriptions / Previous Visits groups."""
@@ -2149,10 +2269,7 @@ def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
         for r in DEMO_SAMPLE_REPORTS:
             if r["title"] == "Prescription":
                 continue
-            icon = "📄" if r["kind"] == "PDF" else "🖼"
-            out += f"""<div class='reportcard'><div class='reporticon'>{icon}</div>
-            <div class='reportinfo'><b>{html.escape(r['title'])} <span class='samplebadge'>SAMPLE</span></b>
-            <span>{html.escape(r['report_date'])} · {r['kind']} report</span></div></div>"""
+            out += _sample_report_card(r)
     else:
         out += "<p class='small'>No reports yet.</p>"
     # Prescriptions group
@@ -2163,9 +2280,7 @@ def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
         for r in DEMO_SAMPLE_REPORTS:
             if r["title"] != "Prescription":
                 continue
-            out += f"""<div class='reportcard'><div class='reporticon'>🖼</div>
-            <div class='reportinfo'><b>{html.escape(r['title'])} <span class='samplebadge'>SAMPLE</span></b>
-            <span>{html.escape(r['report_date'])} · {r['kind']} report</span></div></div>"""
+            out += _sample_report_card(r)
     else:
         out += "<p class='small'>No prescriptions yet.</p>"
     # Previous Visits group (token history)
@@ -2672,6 +2787,25 @@ def application(environ, start_response):
                                    reports_phone=qs.get("reports_phone", [""])[0])
             except ValueError as e:
                 out = patient_page(mode, ctx, str(e), doc_id=None)
+        elif path == "/reports/sample":
+            report = sample_report(qs.get("sample", [""])[0])
+            if not report:
+                status = "404 Not Found"; out = page("Sample report not found",
+                    "<div class='card'><h3>Sample report not found</h3></div>", "demo", "patient", "/patient")
+            else:
+                out = page(f"Sample {report['title']}", sample_report_body(report),
+                           "demo", "patient", "/patient")
+        elif path == "/reports/sample/file":
+            report = sample_report(qs.get("sample", [""])[0])
+            if not report:
+                status = "404 Not Found"; ctype = "text/plain"; out = "Sample report not found"
+            else:
+                out = sample_report_pdf(report); ctype = "application/pdf"
+                disp = "attachment" if qs.get("download", [""])[0] == "1" else "inline"
+                extra_headers = [("Content-Disposition",
+                                  f'{disp}; filename="sample-{report["slug"]}.pdf"'),
+                                 ("X-Content-Type-Options", "nosniff"),
+                                 ("Cache-Control", "private, no-store")]
         elif path == "/reports/file":
             ctx = resolve_hospital_context(conn, mode, hospital_slug)
             mode = ctx["mode"]; hosp = ctx.get("hospital")

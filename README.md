@@ -25,6 +25,11 @@ refused, and a hospital can only upload/delete for itself. Reception and
 Doctor patient rows have a **History** button showing that mobile's
 reports/prescriptions/previous visits in the same hospital only. Demo shows
 sample reports/prescription/visit (SAMPLE badge) when the patient has none.
+Sample Blood Test / X-Ray / Prescription cards are tappable (whole card, plus
+visible View / Download buttons) and open a clearly marked SAMPLE dummy
+preview: blood values table, dummy chest X-ray image with findings, and dummy
+prescription medicines. View opens a generated sample PDF; Download saves it.
+Real report cards are also whole-card tappable to open the uploaded file.
 Note patient access is by mobile number, not OTP/login, so it suits
 demo/small-clinic use, not sensitive records. On Render free tier uploaded
 files reset on restart/redeploy like the database.
