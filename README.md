@@ -6,22 +6,28 @@ x average consultation time (default 7 mins, learned from completed visits).
 Reception walk-ins/fees/absent-recall, doctor Next/Complete/Absent, WhatsApp manual
 buttons, sound/voice/vibration alert on patient page. Demo queue separate; live starts empty.
 
-**Reports + Cancel Token + Kannada/English (23 Dec 2026):** patient page has a
-**📄 Reports** section (linked from Profile **My Reports** and the
-Appointments/doctor-queue area; bottom navigation stays Home / My Tokens /
-Appointments / Profile). Patient uploads a report photo/PDF with name,
-10-digit mobile, report title and date - max **5 MB**, JPG/PNG/WebP/PDF only
-(file signature checked), stored on the server under a safe random filename
-(`uploads/` folder, or `CLINIC_UPLOADS` env). **Show My Reports** lists only
-that mobile number's reports for that hospital/mode (isolation: another
-mobile, hospital or live/demo mode cannot view/download/delete them), with
-**View / Download / Delete** (delete asks confirm, removes file + record).
-Demo shows sample reports (Blood Test / X-Ray / Prescription, SAMPLE badge)
-when the patient has none. Privacy note shown: reports are for this hospital
-only and shown only when the same mobile number is entered - note this is
-mobile-number access, not OTP/login, so it suits demo/small-clinic use, not
-sensitive records. On Render free tier uploaded files reset on restart/
-redeploy like the database.
+**Reports / Previous History + Cancel Token + Kannada/English (23 Dec 2026):**
+patient page has a **📄 Reports** section (linked from Profile **My Reports**
+and the Appointments/doctor-queue area; bottom navigation stays Home /
+My Tokens / Appointments / Profile). **Patient side shows only report cards,
+View / Download only - no upload fields at all.** Cards are grouped as
+**Previous History: 📄 Reports / 💊 Prescriptions / 🗓 Previous Visits**
+(token history for the same mobile, same hospital/mode only). Reports show
+for the booked token mobile; if mobile is not known, a collapsed
+**Show My Reports** asks mobile number only. **Hospital uploads reports:**
+the hospital hub and Reception (hospital login protected) have an
+**Upload Patient Report** form - patient name, 10-digit mobile, report type
+select (**Blood Test / X-Ray / Scan / Prescription / Other**), report date
+and photo/PDF file, max **5 MB**, JPG/PNG/WebP/PDF only (file signature
+checked), stored on the server under a safe random filename (`uploads/`
+folder, or `CLINIC_UPLOADS` env). Upload/delete without hospital login is
+refused, and a hospital can only upload/delete for itself. Reception and
+Doctor patient rows have a **History** button showing that mobile's
+reports/prescriptions/previous visits in the same hospital only. Demo shows
+sample reports/prescription/visit (SAMPLE badge) when the patient has none.
+Note patient access is by mobile number, not OTP/login, so it suits
+demo/small-clinic use, not sensitive records. On Render free tier uploaded
+files reset on restart/redeploy like the database.
 **Cancel Token:** booked patient can cancel from the token pass and from
 **My Tokens** (confirm dialog, English + Kannada); returning patients can use
 the manual Cancel Token form (doctor + token + same mobile). Cancelling a

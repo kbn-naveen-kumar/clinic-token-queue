@@ -397,16 +397,19 @@ def _report_kind(data, ext):
         return True
     return False
 
+REPORT_CATEGORIES = ["Blood Test", "X-Ray", "Scan", "Prescription", "Other"]
+
 def save_report(conn, mode, hospital_id, name, phone, title, report_date,
                 filename, data):
+    """Hospital uploads a report for a patient (name + mobile + type + date)."""
     name = (name or "").strip(); title = (title or "").strip()
     phone = _clean_phone(phone)
     if not name:
-        raise ValueError("Name is required")
+        raise ValueError("Patient name is required")
     if not _valid_mobile(phone):
         raise ValueError("Enter 10 digit mobile number")
-    if not title:
-        raise ValueError("Report title is required")
+    if title not in REPORT_CATEGORIES:
+        raise ValueError("Select report type")
     report_date = (report_date or today_str()).strip()
     try:
         parsed = datetime.strptime(report_date, "%Y-%m-%d").date()
@@ -431,7 +434,7 @@ def save_report(conn, mode, hospital_id, name, phone, title, report_date,
         cur = conn.execute(
             "INSERT INTO reports(mode,hospital_id,name,phone,title,report_date,"
             "stored_name,original_name,content_type,size,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (mode, int(hospital_id), name, phone, title[:120], report_date, stored,
+            (mode, int(hospital_id), name, phone, title, report_date, stored,
              original[:160], REPORT_TYPES[ext], len(data), now().isoformat()))
         conn.commit()
     except Exception:
@@ -447,6 +450,27 @@ def list_reports(conn, mode, hospital_id, phone):
     return [dict(r) for r in conn.execute(
         "SELECT * FROM reports WHERE mode=? AND hospital_id=? AND phone=? "
         "ORDER BY report_date DESC, id DESC", (mode, int(hospital_id), phone))]
+
+def list_previous_visits(conn, mode, hospital_id, phone, limit=20):
+    """Token history for same mobile, same hospital + mode only."""
+    phone = _clean_phone(phone)
+    if not _valid_mobile(phone):
+        return []
+    return [dict(r) for r in conn.execute(
+        "SELECT p.*, d.name AS doctor_name, d.specialty AS doctor_specialty "
+        "FROM patients p LEFT JOIN doctors d ON d.id=p.doctor_id "
+        "WHERE p.mode=? AND p.hospital_id=? AND p.phone=? "
+        "ORDER BY p.day DESC, p.id DESC LIMIT ?",
+        (mode, int(hospital_id), phone, int(limit)))]
+
+def patient_history(conn, mode, hospital_id, phone):
+    """Previous History grouped: reports / prescriptions / previous visits."""
+    all_reports = list_reports(conn, mode, hospital_id, phone)
+    return {
+        "reports": [r for r in all_reports if r["title"] != "Prescription"],
+        "prescriptions": [r for r in all_reports if r["title"] == "Prescription"],
+        "visits": list_previous_visits(conn, mode, hospital_id, phone),
+    }
 
 def get_report(conn, report_id, mode, hospital_id, phone):
     phone = _clean_phone(phone)
@@ -1435,6 +1459,16 @@ padding:2px 8px;font-size:10.5px;font-weight:900;vertical-align:2px}
 .reportslink{display:flex;align-items:center;gap:10px;margin-top:10px;background:#1a2208;
 border:1px solid #4a6210;border-radius:15px;padding:11px 12px;color:#fff;text-decoration:none}
 .reportslink b{color:var(--lime)}.reportslink .arrow{margin-left:auto;color:var(--lime);font-size:22px}
+.histhead{color:var(--lime);font-size:13.5px;margin:14px 0 4px}
+.histhead:first-child{margin-top:2px}
+.staffhistory{margin-top:6px}.staffhistory>summary{list-style:none;display:inline-flex;align-items:center;
+min-height:38px;padding:7px 14px;border-radius:999px;background:#1a2208;color:var(--lime);
+border:1px solid #4a6210;font-size:12.5px;font-weight:800;cursor:pointer}
+.staffhistory>summary::-webkit-details-marker{display:none}
+.histbox{margin-top:8px;background:#101010;border:1px solid #2a2a2a;border-radius:14px;padding:10px}
+.findreports{margin-top:8px}.findreports>summary{list-style:none;text-align:center;color:var(--lime);
+font-size:13px;font-weight:800;padding:8px;cursor:pointer}
+.findreports>summary::-webkit-details-marker{display:none}
 input[type=file]{padding:11px;background:#0d0d0d}
 .cancelbtn{background:#1c0d0d!important;color:#fda4af!important;border:1px solid #7f1d2d!important;
 box-shadow:none!important;border-radius:999px;min-height:44px;padding:9px 18px}
@@ -1948,9 +1982,9 @@ def auth_body(role, kind, mode, msg="", values=None, hospital=None):
     <button style="width:100%">Login</button></form>
     <p class='small'>New hospital? <a href="/hospital/signup?mode={mode}">Sign up</a></p></div>"""
 
-def hospital_body(mode, hospital=None, base="", msg=""):
+def hospital_body(mode, hospital=None, base="", msg="", reports_msg=""):
     banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
-    return banner + hospital_profile_card(mode, hospital, msg) + hospital_link_card(hospital, base, mode) + f"""<div class="rolegrid">
+    return banner + hospital_profile_card(mode, hospital, msg) + hospital_link_card(hospital, base, mode) + hospital_reports_card(mode, hospital, reports_msg) + f"""<div class="rolegrid">
 <a class="rolecard receptioncard" href="/reception?mode={mode}"><span class="icon">🛎️</span>
 <span class="txt"><b>Reception</b><span class="desc">Walk-ins · patient list · fees · doctors</span></span><span class="arrow">›</span></a>
 <a class="rolecard doctorcard" href="/doctor?mode={mode}"><span class="icon">🩺</span>
@@ -2090,58 +2124,126 @@ def cancel_form(mode, slug, doctor_id, token, phone):
             f"<input type='hidden' name='phone' value='{html.escape(str(phone), quote=True)}'>"
             f"<button type='submit' class='cancelbtn' data-i18n='cancelToken'>Cancel Token</button></form>")
 
+def _history_report_card(r, phone, mode, slug):
+    icon = "📄" if r["content_type"] == "application/pdf" else "🖼"
+    size_kb = max(1, round((r["size"] or 0) / 1024))
+    base_q = (f"id={r['id']}&phone={html.escape(phone, quote=True)}"
+              f"&mode={mode}&hospital={slug}")
+    return f"""<div class='reportcard'><div class='reporticon'>{icon}</div>
+    <div class='reportinfo'><b>{html.escape(r['title'])}</b>
+    <span>{html.escape(r['report_date'])} · {size_kb} KB</span>
+    <div class='reportactions'><a class='btn' target='_blank' rel='noopener' href='/reports/file?{base_q}'>View</a>
+    <a class='btn btn2' href='/reports/file?{base_q}&download=1'>Download</a>
+    </div></div></div>"""
+
+def history_groups_html(conn, mode, hospital, slug, phone, demo_samples=False):
+    """Previous History: Reports / Prescriptions / Previous Visits groups."""
+    hist = patient_history(conn, mode, hospital["id"], phone) if _valid_mobile(phone) else {
+        "reports": [], "prescriptions": [], "visits": []}
+    out = ""
+    # Reports group
+    out += "<h4 class='histhead'>📄 Reports</h4>"
+    if hist["reports"]:
+        out += "".join(_history_report_card(r, phone, mode, slug) for r in hist["reports"])
+    elif demo_samples:
+        for r in DEMO_SAMPLE_REPORTS:
+            if r["title"] == "Prescription":
+                continue
+            icon = "📄" if r["kind"] == "PDF" else "🖼"
+            out += f"""<div class='reportcard'><div class='reporticon'>{icon}</div>
+            <div class='reportinfo'><b>{html.escape(r['title'])} <span class='samplebadge'>SAMPLE</span></b>
+            <span>{html.escape(r['report_date'])} · {r['kind']} report</span></div></div>"""
+    else:
+        out += "<p class='small'>No reports yet.</p>"
+    # Prescriptions group
+    out += "<h4 class='histhead'>💊 Prescriptions</h4>"
+    if hist["prescriptions"]:
+        out += "".join(_history_report_card(r, phone, mode, slug) for r in hist["prescriptions"])
+    elif demo_samples:
+        for r in DEMO_SAMPLE_REPORTS:
+            if r["title"] != "Prescription":
+                continue
+            out += f"""<div class='reportcard'><div class='reporticon'>🖼</div>
+            <div class='reportinfo'><b>{html.escape(r['title'])} <span class='samplebadge'>SAMPLE</span></b>
+            <span>{html.escape(r['report_date'])} · {r['kind']} report</span></div></div>"""
+    else:
+        out += "<p class='small'>No prescriptions yet.</p>"
+    # Previous Visits group (token history)
+    out += "<h4 class='histhead'>🗓 Previous Visits</h4>"
+    if hist["visits"]:
+        for v in hist["visits"]:
+            doc = v.get("doctor_name") or "Doctor"
+            spec = f" · {html.escape(v['doctor_specialty'])}" if v.get("doctor_specialty") else ""
+            out += f"""<div class='reportcard'><div class='reporticon'>🎟</div>
+            <div class='reportinfo'><b>Token {v['token']} · {html.escape(doc)}{spec}</b>
+            <span>{html.escape(v['day'] or '')} · {html.escape(v['status'] or '')}</span></div></div>"""
+    elif demo_samples:
+        out += """<div class='reportcard'><div class='reporticon'>🎟</div>
+        <div class='reportinfo'><b>Token 4 · Dr. Rao <span class='samplebadge'>SAMPLE</span></b>
+        <span>2026-12-18 · done</span></div></div>"""
+    else:
+        out += "<p class='small'>No previous visits yet.</p>"
+    return out
+
+def staff_history_details(conn, mode, hospital, phone):
+    """History button on reception/doctor patient row (same hospital only)."""
+    if not hospital:
+        return ""
+    slug = hospital.get("slug") or ""
+    return (f"<details class='staffhistory'><summary>History</summary>"
+            f"<div class='histbox'>{history_groups_html(conn, mode, hospital, slug, phone)}</div></details>")
+
 def reports_section(conn, mode, hospital, slug, reports_phone="", reports_msg="",
-                    booked_phone=""):
-    """Patient Reports: upload photo/PDF, list by mobile, view/download/delete."""
+                    booked_phone="", booked_name=""):
+    """Patient Previous History: only cards, View/Download. Hospital uploads.
+
+    Grouped Reports / Prescriptions / Previous Visits for the booked token
+    mobile (or reports_phone). If mobile unknown, collapsed Show My Reports
+    asks mobile only.
+    """
     phone = _clean_phone(reports_phone or booked_phone)
-    reports = list_reports(conn, mode, hospital["id"], phone) if _valid_mobile(phone) else []
+    known_phone = phone if _valid_mobile(phone) else ""
     msg_html = ""
     if reports_msg:
         cls = "ok" if reports_msg.startswith(("Report saved", "Report deleted")) else "err"
         msg_html = f"<p class='{cls}'>{html.escape(reports_msg)}</p>"
-    cards = ""
-    for r in reports:
-        icon = "📄" if r["content_type"] == "application/pdf" else "🖼"
-        size_kb = max(1, round((r["size"] or 0) / 1024))
-        base_q = (f"id={r['id']}&phone={html.escape(phone, quote=True)}"
-                  f"&mode={mode}&hospital={slug}")
-        cards += f"""<div class='reportcard'><div class='reporticon'>{icon}</div>
-        <div class='reportinfo'><b>{html.escape(r['title'])}</b>
-        <span>{html.escape(r['report_date'])} · {html.escape(r['name'])} · {size_kb} KB</span>
-        <div class='reportactions'><a class='btn' target='_blank' rel='noopener' href='/reports/file?{base_q}'>View</a>
-        <a class='btn btn2' href='/reports/file?{base_q}&download=1'>Download</a>
-        <form method='post' action='/reports/delete' onsubmit="return confirm('Delete this report?')">
-        <input type='hidden' name='mode' value='{mode}'><input type='hidden' name='hospital' value='{slug}'>
-        <input type='hidden' name='id' value='{r['id']}'><input type='hidden' name='phone' value='{html.escape(phone, quote=True)}'>
-        <button type='submit' class='btn2'>Delete</button></form></div></div></div>"""
-    if not reports:
-        if _valid_mobile(phone):
-            cards += "<p class='small'>No reports saved for this mobile number yet. Upload your first report above.</p>"
-        if mode == "demo":
-            cards += "<p class='small'><b>Sample reports</b> — demo only, upload yours to see your own list.</p>"
-            for r in DEMO_SAMPLE_REPORTS:
-                icon = "📄" if r["kind"] == "PDF" else "🖼"
-                cards += f"""<div class='reportcard'><div class='reporticon'>{icon}</div>
-                <div class='reportinfo'><b>{html.escape(r['title'])} <span class='samplebadge'>SAMPLE</span></b>
-                <span>{html.escape(r['report_date'])} · {r['kind']} report</span></div></div>"""
-    find_phone = html.escape(phone if _valid_mobile(phone) else "", quote=True)
-    return f"""<div class='sectiontitle' id="reports"><span data-i18n='reports'>📄 Reports</span><span class='small'>Photo / PDF · Max 5 MB</span></div>
-    <div class='card'>{msg_html}
-    <form method='post' action='/reports/upload' enctype='multipart/form-data'>
-    <input type='hidden' name='mode' value='{mode}'><input type='hidden' name='hospital' value='{slug}'>
-    <div class='grid'><div><label data-i18n='name'>Name *</label><input name='name' required autocomplete='off' placeholder='Your name'></div>
-    <div><label data-i18n='mobile'>Mobile *</label><input name='phone' type='tel' inputmode='numeric' maxlength='10' pattern='[6-9][0-9]{{9}}' title='Enter 10 digit mobile number' required autocomplete='off' placeholder='10 digit mobile'></div></div>
-    <div class='grid'><div><label data-i18n='reportTitle'>Report title *</label><input name='title' required maxlength='120' placeholder='Blood Test Report'></div>
-    <div><label data-i18n='reportDate'>Report date</label><input name='report_date' type='date' max='{today_str()}' value='{today_str()}'></div></div>
-    <label data-i18n='reportFile'>Report photo / PDF *</label><input id='report-file' name='report_file' type='file' required accept='.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*'>
-    <p class='small' id='report-file-status'></p>
-    <button type='submit' style='width:100%' data-i18n='uploadReport'>Upload Report ›</button></form>
-    <p class='small'>🔒 Privacy: reports are saved for this hospital only and shown only when the same 10 digit mobile number is entered. Do not share your mobile OTP or report link with others.</p>
+    cards = history_groups_html(conn, mode, hospital, slug, known_phone,
+                                demo_samples=(mode == "demo" and not known_phone))
+    if mode != "demo" and not known_phone:
+        cards = "<p class='small'>Enter your mobile below to see your reports and previous visits.</p>" + cards
+    find_html = ""
+    if not known_phone:
+        find_html = f"""<details class='findreports'><summary data-i18n='showReports'>Show My Reports</summary>
     <form method='get' action='/patient#reports'><input type='hidden' name='mode' value='{mode}'>
     <input type='hidden' name='hospital' value='{slug}'>
-    <div class='grid'><div><label data-i18n='myMobile'>My mobile number</label><input name='reports_phone' type='tel' inputmode='numeric' maxlength='10' pattern='[6-9][0-9]{{9}}' title='Enter 10 digit mobile number' placeholder='10 digit mobile' value='{find_phone}'></div>
-    <div><label>&nbsp;</label><button type='submit' class='btn2' style='width:100%' data-i18n='showReports'>Show My Reports</button></div></div></form>
-    {cards}</div>{JS_REPORTS}"""
+    <label data-i18n='myMobile'>My mobile number</label>
+    <input name='reports_phone' type='tel' inputmode='numeric' maxlength='10' pattern='[6-9][0-9]{{9}}' title='Enter 10 digit mobile number' placeholder='10 digit mobile' required>
+    <button type='submit' class='btn2' style='width:100%;margin-top:8px' data-i18n='showReports'>Show My Reports</button></form></details>"""
+    return f"""<div class='sectiontitle' id="reports"><span data-i18n='reports'>📄 Reports</span><span class='small'>Previous History · View / Download</span></div>
+    <div class='card'>{msg_html}{cards}{find_html}</div>"""
+
+def hospital_reports_card(mode, hospital, reports_msg=""):
+    """Hospital-only upload: patient name, mobile, report type, date, file."""
+    if not hospital:
+        return ""
+    slug = hospital.get("slug") or ""
+    msg_html = ""
+    if reports_msg:
+        cls = "ok" if reports_msg.startswith(("Report saved", "Report deleted")) else "err"
+        msg_html = f"<p class='{cls}'>{html.escape(reports_msg)}</p>"
+    opts = "".join(f"<option value='{c}'>{c}</option>" for c in REPORT_CATEGORIES)
+    return f"""<div class='card' id="upload-report"><h3>📄 Upload Patient Report</h3>{msg_html}
+    <form method='post' action='/reports/upload' enctype='multipart/form-data'>
+    <input type='hidden' name='mode' value='{mode}'><input type='hidden' name='hospital' value='{html.escape(slug, quote=True)}'>
+    <div class='grid'><div><label>Patient name *</label><input name='name' required autocomplete='off' placeholder='Patient name'></div>
+    <div><label>Patient mobile *</label><input name='phone' type='tel' inputmode='numeric' maxlength='10' pattern='[6-9][0-9]{{9}}' title='Enter 10 digit mobile number' required autocomplete='off' placeholder='10 digit mobile'></div></div>
+    <div class='grid'><div><label>Report type *</label><select name='report_type' required>{opts}</select></div>
+    <div><label>Report date</label><input name='report_date' type='date' max='{today_str()}' value='{today_str()}'></div></div>
+    <label>Report photo / PDF *</label><input id='report-file' name='report_file' type='file' required accept='.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*'>
+    <p class='small' id='report-file-status'></p>
+    <button type='submit' style='width:100%'>Upload Report ›</button>
+    <p class='small'>Patient will see this report in Reports for the same mobile number. Photo/PDF, max 5 MB.</p>
+    </form></div>{JS_REPORTS}"""
 
 def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
                  hospital=None, hospitals=None, needs_select=False,
@@ -2239,7 +2341,7 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     </form>{JS_LOCATION}{JS_QUICK}</div>
     <div class='sectiontitle' id="appointments"><span data-i18n='doctorQueue'>🩺 Doctor queue</span><span class='small' data-i18n='allDoctors'>Appointments · All doctors</span></div>
     <div class='card queuecard'>{board}
-    <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='reports'>Reports</b><br><span class='small'>Upload blood test, X-ray, prescription photo/PDF</span></span><span class='arrow'>›</span></a></div>
+    <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='reports'>Reports</b><br><span class='small'>Blood test, X-ray, prescription reports</span></span><span class='arrow'>›</span></a></div>
     <div class='sectiontitle' id="my-tokens"><span data-i18n='my-tokens'>🎟 My Tokens</span><span class='small' data-i18n='yourBooked'>Your booked token</span></div>
     <div class='card'>{'<div><b>Token ' + str(booked[0]['token']) + '</b> · ' + html.escape(doctor_label(booked[0])) + ' · ' + html.escape(booked[0]['status']) + '</div><p>' + (cancel_form(mode, slug, booked[0]['doctor_id'], booked[0]['token'], booked[0]['phone']) if booked[0]['status'] in ('waiting','serving') else '') + '</p>' if booked else '<div id="my-last-token" class=\'small\'>No token booked on this phone yet. Book above, your token will show here.</div>'}
     <details><summary data-i18n='trackToken'>Track token</summary><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
@@ -2260,8 +2362,9 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <div class='small'>Email<b id="profile-email">{html.escape(booked[0].get('email') or 'Not given') if booked else 'Book a token first'}</b></div>
     <div class='small'>Hospital<b>{html.escape(hospital['hospital_name'])}{' · ' + html.escape(hospital['area']) if hospital.get('area') else ''}</b></div>
     </div><p class='small'>No patient login. Your details show here only after you book a token.</p>
-    <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='myReports'>My Reports</b><br><span class='small'>View, download or upload report photo/PDF</span></span><span class='arrow'>›</span></a></div>
-    {reports_section(conn, mode, hospital, slug, reports_phone, reports_msg, booked[0]['phone'] if booked else '')}
+    <a class='reportslink' href='#reports'><span>📄</span><span><b data-i18n='myReports'>My Reports</b><br><span class='small'>View or download your reports</span></span><span class='arrow'>›</span></a></div>
+    {reports_section(conn, mode, hospital, slug, reports_phone, reports_msg,
+                    booked[0]['phone'] if booked else '', booked[0]['name'] if booked else '')}
     {JS_LANG}{bottom_nav(mode, slug)}"""
     return body
 
@@ -2304,12 +2407,15 @@ def application(environ, start_response):
                     hospital_slug=hosp.get("slug") if hosp else None)
     try:
         if environ["REQUEST_METHOD"] == "POST" and path == "/reports/upload":
+            # Hospital only: patient side never uploads reports.
             length = int(environ.get("CONTENT_LENGTH") or 0)
             if length > MAX_REPORT_BYTES + 262144:
-                # Drain a little is not safe for huge bodies; report plainly.
-                ctx = resolve_hospital_context(conn, mode, hospital_slug)
-                out = patient_page(ctx["mode"], ctx,
-                                   reports_msg="Report file must be 5 MB or smaller")
+                if not hospital_acct:
+                    return redirect(f"/hospital/login?mode={mode}")
+                out = page("Reception", reception_body(
+                    conn, mode, hospital=hospital_acct, base=base,
+                    reports_msg="Report file must be 5 MB or smaller"),
+                    mode, "hospital", "/reception")
             else:
                 raw = environ["wsgi.input"].read(length)
                 try:
@@ -2322,29 +2428,32 @@ def application(environ, start_response):
                 mode = form.get("mode", mode)
                 if mode not in ("demo", "live"):
                     mode = "demo"
-                hospital_slug = form.get("hospital", hospital_slug)
+                if not hospital_acct:
+                    return redirect(f"/hospital/login?mode={mode}")
                 if mode == "demo":
                     seed_demo(conn)
-                ctx = resolve_hospital_context(conn, mode, hospital_slug)
-                mode = ctx["mode"]; hosp = ctx.get("hospital")
+                # Always the logged-in hospital; slug in form cannot switch it.
+                hosp = hospital_acct
                 phone = form.get("phone", "")
-                if not hosp:
-                    out = patient_page(mode, ctx, reports_phone=phone,
-                                       reports_msg="Select hospital first")
-                elif upload_error:
-                    out = patient_page(mode, ctx, reports_phone=phone,
-                                       reports_msg=upload_error)
+                if upload_error:
+                    out = page("Reception", reception_body(
+                        conn, mode, hospital=hosp, base=base,
+                        reports_msg=upload_error), mode, "hospital", "/reception")
                 else:
                     filename, _ctype, data = files.get("report_file", ("", "", b""))
                     try:
                         saved = save_report(conn, mode, hosp["id"], form.get("name"),
-                                            phone, form.get("title"),
+                                            phone, form.get("report_type") or form.get("title"),
                                             form.get("report_date"), filename, data)
-                        out = patient_page(mode, ctx, reports_phone=saved["phone"],
-                                           reports_msg=f"Report saved: {saved['title']}")
+                        out = page("Reception", reception_body(
+                            conn, mode, hospital=hosp, base=base,
+                            reports_msg=(f"Report saved: {saved['title']} for "
+                                         f"{saved['name']} ({saved['phone']})")),
+                            mode, "hospital", "/reception")
                     except ValueError as e:
-                        out = patient_page(mode, ctx, reports_phone=phone,
-                                           reports_msg=str(e))
+                        out = page("Reception", reception_body(
+                            conn, mode, hospital=hosp, base=base,
+                            reports_msg=str(e)), mode, "hospital", "/reception")
         elif environ["REQUEST_METHOD"] == "POST":
             length = int(environ.get("CONTENT_LENGTH") or 0)
             form = {k: v[0] for k, v in parse_qs(environ["wsgi.input"].read(length).decode()).items()}
@@ -2419,20 +2528,20 @@ def application(environ, start_response):
                     out = page("Hospital", hospital_body(mode, shown, base, msg=str(e)),
                                mode, "hospital", "/hospital")
             elif path == "/reports/delete":
-                ctx = resolve_hospital_context(conn, mode, hospital_slug)
-                mode = ctx["mode"]; hosp = ctx.get("hospital")
+                if not hospital_acct:
+                    return redirect(f"/hospital/login?mode={mode}")
                 phone = form.get("phone", "")
-                if not hosp:
-                    out = patient_page(mode, ctx, reports_phone=phone,
-                                       reports_msg="Select hospital first")
-                else:
-                    try:
-                        gone = delete_report(conn, form.get("id"), mode, hosp["id"], phone)
-                        out = patient_page(mode, ctx, reports_phone=phone,
-                                           reports_msg=f"Report deleted: {gone['title']}")
-                    except ValueError as e:
-                        out = patient_page(mode, ctx, reports_phone=phone,
-                                           reports_msg=str(e))
+                try:
+                    gone = delete_report(conn, form.get("id"), mode,
+                                         hospital_acct["id"], phone)
+                    out = page("Reception", reception_body(
+                        conn, mode, hospital=hospital_acct, base=base,
+                        reports_msg=f"Report deleted: {gone['title']}"),
+                        mode, "hospital", "/reception")
+                except ValueError as e:
+                    out = page("Reception", reception_body(
+                        conn, mode, hospital=hospital_acct, base=base,
+                        reports_msg=str(e)), mode, "hospital", "/reception")
             elif path == "/cancel_token":
                 ctx = resolve_hospital_context(conn, mode, hospital_slug)
                 mode = ctx["mode"]; hosp = ctx.get("hospital")
@@ -2672,7 +2781,7 @@ def application(environ, start_response):
                             ("Content-Length", str(len(body_bytes)))] + extra_headers)
     return [body_bytes]
 
-def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base=""):
+def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base="", reports_msg=""):
     """Grouped by doctor; doctor_id filters to one doctor. Hospital-scoped."""
     hid = hospital["id"] if hospital else None
     if hid is not None:
@@ -2684,6 +2793,7 @@ def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base=""):
     body = account_banner(mode, hospital["hospital_name"]) if hospital else ""
     body += hospital_profile_card(mode, hospital)
     body += hospital_link_card(hospital, base, mode)
+    body += hospital_reports_card(mode, hospital, reports_msg)
     body += (f"<div class='card'><b>Reception</b><div class='small'>Waiting {len(all_state['waiting'])} · "
             f"Today {all_state['today_total']} · Fees pending {all_state['fees_pending']}</div>"
             f"{doctor_chips(mode, docs, sel, '/reception')}"
@@ -2720,7 +2830,8 @@ def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base=""):
             <div>{'' if p['status']=='cancelled' else f"<a class='btn btn2' target='_blank' href=\"{wa_link(p, text)}\">WhatsApp</a>"}
             <form method="post" action="/action" style="display:inline"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="doctor_id" value="{d['id']}"><input type="hidden" name="token" value="{p['token']}"><input type="hidden" name="back" value="/reception">
             <button name="action" value="toggle_fee" class="btn2">Fee</button>
-            <button name="action" value="{'recall' if p['status']=='absent' else 'absent'}" class="btn2">{'Recall' if p['status']=='absent' else 'Absent'}</button></form></div></div>"""
+            <button name="action" value="{'recall' if p['status']=='absent' else 'absent'}" class="btn2">{'Recall' if p['status']=='absent' else 'Absent'}</button></form></div></div>
+            {staff_history_details(conn, mode, hospital, p['phone'])}"""
         body += "</div>"
     demo = demo_hospital(conn)
     if mode == "demo" and (not hospital or (demo and hospital["id"] == demo["id"])):
@@ -2737,6 +2848,14 @@ def doctor_body(conn, mode, doctor_id=None, hospital=None, msg=""):
     nxt = ", ".join(str(r["token"]) for r in state["waiting"][:5]) or "None"
     banner = account_banner(mode, hospital["hospital_name"]) if hospital else ""
     err = f"<div class='card err'>{html.escape(msg)}</div>" if msg else ""
+    patients_html = ""
+    if state["rows"]:
+        patients_html = "<div class='card'><h3>Patients</h3>"
+        for p in state["rows"]:
+            patients_html += (f"<div class='row'><div><b>{p['token']}. {html.escape(p['name'])}</b>"
+                              f"<div class='small'>{p['status']} · {html.escape(p['phone'] or '')}</div></div></div>"
+                              + staff_history_details(conn, mode, hospital, p["phone"]))
+        patients_html += "</div>"
     return banner + err + f"""<div class='card'><div class='small'>Select doctor</div>
     {doctor_chips(mode, state['doctors'], doctor['id'], '/doctor')}
     <div class='small'>{html.escape(doctor_label(doctor))} · Now serving</div>
@@ -2745,7 +2864,7 @@ def doctor_body(conn, mode, doctor_id=None, hospital=None, msg=""):
     <form method="post" action="/action"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="doctor_id" value="{doctor['id']}"><input type="hidden" name="back" value="/doctor">
     <button name="action" value="next" style="width:100%;font-size:17px;padding:12px">Next</button><br><br>
     <button name="action" value="complete_next" class="btn2">Complete only</button>
-    <button name="action" value="absent_next" class="btn2">Absent / Skip</button></form></div>"""
+    <button name="action" value="absent_next" class="btn2">Absent / Skip</button></form></div>{patients_html}"""
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
