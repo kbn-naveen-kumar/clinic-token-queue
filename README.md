@@ -6,6 +6,20 @@ x average consultation time (default 7 mins, learned from completed visits).
 Reception walk-ins/fees/absent-recall, doctor Next/Complete/Absent, WhatsApp manual
 buttons, sound/voice/vibration alert on patient page. Demo queue separate; live starts empty.
 
+**Black + Lime Modern theme + bottom navigation (23 Dec 2026):** full site
+dark black/charcoal cards, lime accent, white text, lime Book button with black
+text, soft 3D kept. Patient dashboard like Naveen's sample: lime logo, hospital
+pill, **NOW SERVING LIVE** big Token card with circular token graphic, Waiting +
+Next Token cards, **Select Doctor** horizontal cards with illustrated sample
+doctor avatars (inline SVG male/female, no real photos; Dr. Priya/Sneha female,
+others male) and Available/Busy dot, Quick Book name/mobile/email, Allow
+location row. Bottom navigation **Home / My Tokens / Appointments / Profile**
+(active lime): Home = patient dashboard, My Tokens = last booked token saved on
+phone (localStorage) + Track token, Appointments = doctor queue, Profile =
+saved name/mobile/email + hospital info. Sticky Book bar sits above the bottom
+nav; page reserves 196px + safe-area bottom padding so nothing overlaps.
+Landing/hospital/reception/doctor use the same theme.
+
 **Compact premium interface (23 Dec 2026):** phone-first, max-width 520px, small
 top bar with logo, one-line subtitle, pill Demo/Live toggle, two compact
 horizontal role cards (~96px, icon in circle, 17px title, one-line description,
@@ -40,9 +54,9 @@ that email), and one big **Allow my location** button only for location
 are no 1-2/5/10/15 km distance chips - manual distance/travel is only a small
 fallback under **Change distance** if location is denied/unavailable). Name, mobile,
 email and selected doctor are remembered in browser localStorage and prefilled
-next time on the same phone. A fixed bottom Book bar (outside card flow, solid white, z-index 60) always
+next time on the same phone. A fixed bottom Book bar above the bottom navigation (dark, z-index 60) always
 shows the estimate (Next token ~N, doctor, wait ~M mins, updates on chip tap)
-with the **Book Token** button; the page reserves 124px + safe-area bottom
+with the **Book Token** button; the page reserves 196px + safe-area bottom
 padding (plus scroll-padding) so the last fields/text scroll fully above the
 bar with nothing hidden behind it. Hospital card is one line with expandable
 Details and Track token is collapsed - much less scrolling to book.

@@ -1141,7 +1141,104 @@ box-shadow:0 14px 32px rgba(15,80,75,.28)}
 @media(max-width:360px){.docchips{grid-template-columns:1fr 1fr}.stickybook button{padding:10px 13px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
-p{margin:7px 0}"""
+p{margin:7px 0}
+
+/* Black + Lime Modern theme (Naveen sample) */
+:root{--lime:#b8f135;--lime2:#d4ff4f;--ink:#050505;--card:#141414;--card2:#1b1b1b;--line:#2a2a2a;--mut:#a8a8a8}
+body{background:radial-gradient(600px 300px at 85% -60px,rgba(184,241,53,.16),transparent 60%),linear-gradient(180deg,#0a0a0a,#050505 240px,#070707);color:#fff}
+.blob{opacity:.16}.blob.b1{background:radial-gradient(circle at 32% 28%,#d4ff4f,#65a30d 72%)}
+.blob.b2{background:radial-gradient(circle at 32% 28%,#3f6212,#1a2e05 74%)}
+.blob.b3{background:radial-gradient(circle at 32% 28%,#365314,#111827 76%)}
+.logo{background:linear-gradient(140deg,var(--lime2),var(--lime));color:#0a0f00;border-radius:11px;box-shadow:0 8px 20px rgba(184,241,53,.35),inset 0 2px 3px rgba(255,255,255,.7),inset 0 -4px 7px rgba(0,0,0,.25)}
+.subtitle,.small{color:var(--mut)}a{color:var(--lime)}
+.card{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid var(--line);color:#fff;box-shadow:0 14px 30px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.06)}
+label{color:#d6d6d6}
+input,select{background:#0d0d0d;border:1px solid #333;color:#fff}
+input::placeholder{color:#777}
+input:focus,select:focus{outline:2px solid var(--lime);border-color:var(--lime)}
+button,.btn{background:linear-gradient(140deg,var(--lime2),var(--lime));color:#0a0f00;box-shadow:0 8px 20px rgba(184,241,53,.28)}
+.btn2{background:#1c1c1c;color:var(--lime);border:1px solid #3a4a12;box-shadow:none}
+nav a.btn2{color:#e5e5e5;border-color:var(--line)}
+.modetoggle{background:#1c1c1c;border:1px solid var(--line)}
+.row,.feat,.docline{border-bottom:1px solid #262626}
+.ok{color:var(--lime)}.err{color:#fda4af}.alert{background:#2a2103;border-color:#a16207;color:#fde68a}
+.rolecard{background:linear-gradient(145deg,#1e1e1e,#101010)!important;border:1px solid #3a4a12;color:#fff;box-shadow:0 16px 32px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.07)}
+.rolecard.patientcard{border-color:var(--lime)}
+.rolecard .icon{background:radial-gradient(circle at 32% 26%,#eaffb0,var(--lime) 70%);color:#0a0f00}
+.rolecard .arrow{color:var(--lime)}
+.step{background:#161616;border:1px solid var(--line);color:#fff}
+.step .n{background:var(--lime);color:#0a0f00;box-shadow:0 5px 12px rgba(184,241,53,.35)}
+.steparrow{color:var(--lime)}
+.feat .fi{background:#1e2a08;color:var(--lime);box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+.feat span{color:var(--mut)}
+.sectiontitle{color:#fff}.sectiontitle .small{color:var(--lime)}
+.hospcompact{border-radius:999px;padding:9px 14px}
+.hospcompact .more{color:var(--lime)}.hospname{color:#fff}
+.livedot{background:var(--lime);animation:livepulse 1.6s ease-out infinite}
+@keyframes livepulse{0%{box-shadow:0 0 0 0 rgba(184,241,53,.5)}100%{box-shadow:0 0 0 8px rgba(184,241,53,0)}}
+.tokennum{background:radial-gradient(circle at 32% 24%,#eaffb0,var(--lime) 78%);color:#0a0f00;box-shadow:0 8px 20px rgba(184,241,53,.35),inset 0 2px 3px #fff}
+#tokenpass{border-color:var(--lime);box-shadow:0 16px 34px rgba(184,241,53,.16)}
+/* Now Serving hero like sample */
+.nowcard{position:relative;overflow:hidden;border:1px solid #4a6210;border-radius:20px;padding:14px;margin:8px 0;text-align:left;min-height:0;
+background:radial-gradient(340px 180px at 92% 0,rgba(184,241,53,.32),transparent 62%),linear-gradient(145deg,#1c1c1c,#0c0f05);color:#fff;
+box-shadow:0 18px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.08);animation:fadeup .5s ease both}
+.nowlabel{flex-wrap:nowrap;white-space:nowrap;font-size:11px;font-weight:900;letter-spacing:1.2px;color:var(--lime);display:flex;align-items:center;gap:8px}
+.livepill{display:inline-flex;align-items:center;gap:5px;background:#223304;border:1px solid #4a6210;color:var(--lime2);border-radius:999px;padding:2px 9px;letter-spacing:.6px}
+.nowmain{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:4px}
+.nowtoken{font-size:38px;font-weight:900;letter-spacing:-.5px;line-height:1.05;color:#9a9a9a}
+.nowtoken .tokennum{animation:tokenpop .65s cubic-bezier(.2,1.6,.4,1) both;font-size:40px;padding:0 8px;background:none;box-shadow:none;color:var(--lime)}
+.timepill{display:inline-block;margin-top:7px;background:#223304;color:var(--lime2);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:800}
+.tokencircle{flex:0 0 92px;width:92px;height:92px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+border:5px solid #2c3d08;border-top-color:var(--lime);border-right-color:var(--lime);background:radial-gradient(circle at 35% 30%,#2a2a2a,#0d0d0d 72%);
+box-shadow:0 14px 28px rgba(0,0,0,.6),inset 0 2px 4px rgba(255,255,255,.15);animation:iconfloat 3.4s ease-in-out infinite}
+.tokencircle b{font-size:34px;line-height:1;color:var(--lime)}
+.tokencircle span{font-size:15px}
+.stats.duo{grid-template-columns:1fr 1fr}
+.stat{background:linear-gradient(160deg,#1d1d1d,#121212)!important;border:1px solid var(--line);color:#fff;text-align:left;align-items:flex-start;padding:11px 13px;min-height:74px}
+.stat .slabel{color:#cfcfcf}.stat .svalue{color:#fff}.stat .ssub{color:var(--mut)}
+.stat .sicon{color:var(--lime);font-size:17px;line-height:1}
+/* Select Doctor horizontal cards with illustrated avatars */
+.docchips{display:flex;overflow-x:auto;gap:9px;padding:4px 2px 10px;margin:5px 0 4px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+.docchip{flex:0 0 132px;scroll-snap-align:start}
+.docchip .chipbody{background:linear-gradient(160deg,#1d1d1d,#111);border:1.5px solid var(--line);border-radius:16px;padding:10px;min-height:118px}
+.docchip b{color:#fff;font-size:13.5px;white-space:normal;line-height:1.25}
+.docchip span{color:var(--mut)}
+.docchip.selected .chipbody,.docchip:has(input:checked) .chipbody{border-color:var(--lime);background:linear-gradient(160deg,#232b0d,#141a06);box-shadow:0 10px 22px rgba(184,241,53,.18)}
+.docavatar{width:46px;height:46px;border-radius:50%;overflow:hidden;margin-bottom:6px;border:2px solid #3a4a12;background:#222;box-shadow:0 8px 16px rgba(0,0,0,.5)}
+.docavatar svg{display:block;width:100%;height:100%}
+.avail{display:flex!important;align-items:center;gap:5px;margin-top:6px;font-size:11.5px!important;font-weight:700;color:#e5e5e5!important}
+.avail i{width:8px;height:8px;border-radius:50%;background:var(--lime);box-shadow:0 0 0 3px rgba(184,241,53,.18)}
+.avail.busy i{background:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.18)}
+.quickbook{border:1px solid var(--line);box-shadow:0 16px 34px rgba(0,0,0,.5)}
+.locbtn{background:#1c1c1c!important;color:#fff!important;border:1px solid #3a4a12!important;box-shadow:none!important;text-align:left;justify-content:flex-start}
+.exactloc{background:linear-gradient(145deg,#1d2608,#101408);border-color:var(--lime)}
+.exactloc .loctitle,.exactloc .area,.exactloc a{color:var(--lime)}
+.exactloc .addr{color:#fff}.exactloc .coords{color:var(--mut)}
+.qpill{color:#0a0f00;background:var(--lime);box-shadow:none}
+.qpill.waitpill{color:var(--lime);background:#223304}
+.docline .dinfo span{color:var(--mut)}
+.optdetails summary,.nowcompact summary{color:var(--lime)}
+.qr svg{background:#fff;border-radius:12px;padding:4px}
+/* Sticky Book above bottom nav, no overlap */
+html{scroll-padding-bottom:calc(196px + env(safe-area-inset-bottom))}
+body:has(.stickybook) .wrap{padding-bottom:calc(196px + env(safe-area-inset-bottom))}
+body:has(.bottomnav):not(:has(.stickybook)) .wrap{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+.stickybook{background:#161616;border:1px solid #3a4a12;bottom:calc(76px + env(safe-area-inset-bottom));box-shadow:0 16px 34px rgba(0,0,0,.65)}
+.stickybook .estimate{color:var(--mut)}.stickybook .estimate b{color:#fff}
+.stickybook button{border-radius:999px;padding:10px 20px}
+.bottomnav{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:min(520px,100%);z-index:61;
+display:flex;background:rgba(10,10,10,.97);border-top:1px solid #2a2a2a;padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+.bottomnav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 2px;border-radius:12px;
+color:#9a9a9a;text-decoration:none;font-size:11px;font-weight:700}
+.bottomnav a .ni{font-size:19px;line-height:1;filter:grayscale(1);opacity:.85}
+.nowlabel .small{margin-left:auto;font-size:10px;letter-spacing:0;overflow:hidden;text-overflow:ellipsis}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.bottomnav a.active{color:var(--lime)}
+.bottomnav a.active .ni{filter:drop-shadow(0 4px 8px rgba(184,241,53,.45));transform:translateY(-1px)}
+section[id],details[id],div[id]{scroll-margin-top:14px}
+.profilegrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.profilegrid .small b{display:block;color:#fff;font-size:13.5px;overflow-wrap:anywhere}
+"""
 
 JS_TILT = """<script>
 // Gentle pointer tilt on role cards; mouse/pen only, off for touch + reduced motion.
@@ -1570,7 +1667,7 @@ def landing_body(mode):
 <div class="feat"><span class="fi">🔔</span><div><b>Sound alert when turn is near</b><span>Wait at home, come only once</span></div></div>
 <div class="feat"><span class="fi">✉️</span><div><b>Confirmation mail</b><span>Token, doctor and leave-home time</span></div></div>
 </div>
-<p class="small" style="text-align:center">{note}</p>{JS_TILT}"""
+<p class="small" style="text-align:center">{note}</p>{JS_TILT}{bottom_nav(mode, on_patient=False)}"""
 
 def account_banner(mode, label):
     return (f"<div class='card'><div class='row' style='border:0;padding:0'>"
@@ -1653,6 +1750,64 @@ def doctor_chips(mode, docs, selected_id, path):
         out += f'<a class="{cls}" href="{path}?mode={mode}&doctor_id={d["id"]}">{html.escape(d["name"])}</a>'
     return out + "</div>"
 
+
+FEMALE_DOCTOR_NAMES = {"priya", "sneha", "meena", "ananya", "kavya", "divya", "lakshmi",
+                       "pooja", "aisha", "fatima", "mary", "sara", "nisha", "rekha", "isha"}
+
+def doctor_avatar_svg(name):
+    """Illustrated sample avatar (inline SVG, no real photo): female for
+    Priya/Sneha etc., male otherwise, generic doctor coat + stethoscope."""
+    parts = [re.sub(r"[^a-z]", "", w) for w in (name or "").lower().split()]
+    parts = [w for w in parts if w and w != "dr"]
+    first = parts[0] if parts else ""
+    female = first in FEMALE_DOCTOR_NAMES
+    hair_back = ('<path d="M12 46c-3-20 3-34 16-34s19 14 16 34l-2 6h-28z" fill="#2b1a12"/>' if female else "")
+    hair = ('<path d="M15 24c1-8 6-12 13-12s12 4 13 12c-4-5-8-7-13-7s-9 2-13 7z" fill="#2b1a12"/>'
+            if female else
+            '<path d="M15 26c0-10 5-16 13-16s13 6 13 16c-3-6-7-8-13-8s-10 2-13 8z" fill="#1c1410"/>')
+    skin = "#c68863" if female else "#a9714b"
+    return (f"<span class='docavatar' aria-hidden='true'><svg viewBox='0 0 56 56' role='img'>"
+            f"<rect width='56' height='56' fill='#26320c'/>"
+            f"{hair_back}<circle cx='28' cy='24' r='13' fill='{skin}'/>{hair}"
+            f"<circle cx='23.5' cy='24' r='1.6' fill='#1a1a1a'/><circle cx='32.5' cy='24' r='1.6' fill='#1a1a1a'/>"
+            f"<path d='M23 30q5 4 10 0' stroke='#7c4a2d' stroke-width='1.8' fill='none' stroke-linecap='round'/>"
+            f"<path d='M8 56c2-11 9-16 20-16s18 5 20 16z' fill='#f5f5f5'/>"
+            f"<path d='M23 41l5 7 5-7-5-2z' fill='#b8f135'/>"
+            f"<path d='M19 43c0 6 4 9 9 9s9-3 9-9' stroke='#374151' stroke-width='2.2' fill='none'/>"
+            f"<circle cx='37' cy='52' r='2.6' fill='#9ca3af'/></svg></span>")
+
+JS_BOTTOMNAV = """<script>
+(function(){try{
+var links=document.querySelectorAll('.bottomnav a');
+function setActive(id){links.forEach(function(a){a.classList.toggle('active',a.dataset.nav===id)})}
+links.forEach(function(a){a.addEventListener('click',function(){setActive(a.dataset.nav)})});
+if(location.hash)setActive(location.hash.slice(1));
+var last=null;try{last=JSON.parse(localStorage.getItem('clinicLastToken')||'null')}catch(e){}
+var box=document.getElementById('my-last-token');
+if(box&&last&&last.token){box.innerHTML='<b>Token '+last.token+'</b> · '+(last.doctor||'')+
+  (last.hospital?'<br><span class="small">'+last.hospital+'</span>':'')}
+function fillProfile(){try{var saved=JSON.parse(localStorage.getItem('clinicQuickBookV1')||'{}');
+  [['profile-name',saved.name],['profile-phone',saved.phone],['profile-email',saved.email]].forEach(function(pair){
+    var el=document.getElementById(pair[0]);if(el&&pair[1])el.textContent=pair[1]})}catch(e){}}
+document.addEventListener('DOMContentLoaded',fillProfile);fillProfile();
+}catch(e){}})();
+</script>"""
+
+def bottom_nav(mode, hospital_slug="", active="home", on_patient=True):
+    slug_q = f"&hospital={hospital_slug}" if hospital_slug else ""
+    base = f"/patient?mode={mode}{slug_q}"
+    def href(anchor):
+        return f"#{anchor}" if on_patient else f"{base}#{anchor}"
+    items = [("home", "⌂", "Home", href("home")),
+             ("my-tokens", "🎟", "My Tokens", href("my-tokens")),
+             ("appointments", "🗓", "Appointments", href("appointments")),
+             ("profile", "👤", "Profile", href("profile"))]
+    out = "<nav class='bottomnav' aria-label='Main'>"
+    for key, icon, label, url in items:
+        cls = " class='active'" if key == active else ""
+        out += f"<a{cls} data-nav='{key}' href='{url}'><span class='ni'>{icon}</span>{label}</a>"
+    return out + "</nav>" + JS_BOTTOMNAV
+
 def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
                  hospital=None, hospitals=None, needs_select=False):
     body = account_banner(mode, f"Hello {account['name']}") if account else ""
@@ -1681,7 +1836,7 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     for d in state["doctors"]:
         ds = queue_state(conn, mode, doctor_id=d["id"], hospital_id=hospital["id"])
         now_tok = ds["serving"]["token"] if ds["serving"] else "-"
-        board += (f"<div class='docline'><div class='dinfo'><b>{html.escape(d['name'])}</b>"
+        board += (f"<div class='docline'>{doctor_avatar_svg(d['name'])}<div class='dinfo'><b>{html.escape(d['name'])}</b>"
                   f"<span>{html.escape(d.get('specialty') or 'Doctor')}</span></div>"
                   f"<span class='qpill'>Now {now_tok}</span>"
                   f"<span class='qpill waitpill'>Waiting {len(ds['waiting'])}</span></div>")
@@ -1695,13 +1850,15 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
             selected_estimate = (f"<b>Next token ~{next_token}</b>"
                                  f"{html.escape(d['name'])} · wait ~{wait_mins} mins")
         specialty = html.escape(d.get("specialty") or "")
+        busy = len(ds['waiting']) >= 3
         doc_chips += (
             f"<label class='docchip{selected_cls}'>"
             f"<input type='radio' name='doctor_id' value='{d['id']}'{checked} "
             f"data-next='{next_token}' data-wait='{wait_mins}' "
             f"data-doctor='{html.escape(d['name'], quote=True)}'>"
-            f"<span class='chipbody'><b>{html.escape(d['name'])}</b>"
-            f"<span>{specialty} · Waiting {len(ds['waiting'])}</span></span></label>")
+            f"<span class='chipbody'>{doctor_avatar_svg(d['name'])}<b>{html.escape(d['name'])}</b>"
+            f"<span>{specialty}</span>"
+            f"<span class='avail{' busy' if busy else ''}'><i></i>{'Busy' if busy else 'Available'}</span></span></label>")
     slug = html.escape(hospital.get("slug") or "", quote=True)
     body += hospital_banner(hospital)
     if msg:
@@ -1715,19 +1872,22 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
         {'<div class="alert card" id="comenow"><b>Please come now / ಈಗ ಬನ್ನಿ</b></div>' if c['come_now'] else ''}
         <p class='small' id='soundstate'>Sound off</p>
         <button onclick='enableSound()'>Enable sound</button> <button class='btn2' onclick='testSound()'>Test sound</button> <button class='btn2' onclick='muteSound()'>Mute</button>
-        <p class='small'>Vibration works on Android; iPhone uses sound + banner.</p></div>{JS_ALERT}"""
+        <p class='small'>Vibration works on Android; iPhone uses sound + banner.</p></div>{JS_ALERT}<script>try{{localStorage.setItem('clinicLastToken',JSON.stringify({{token:{p['token']},doctor:{json.dumps(doctor_label(p))},hospital:{json.dumps(hospital['hospital_name'])}}}))}}catch(e){{}}</script>"""
     opts = doctor_options(state["doctors"], doctor["id"])
     hospital_lat = repr(float(hospital["latitude"])) if hospital.get("latitude") is not None else "null"
     hospital_lng = repr(float(hospital["longitude"])) if hospital.get("longitude") is not None else "null"
-    body += f"""<div class='sectiontitle'><span class='livedot'></span>Live queue<span class='small'>{html.escape(doctor_label(doctor))} · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
-    <div class='stats'><div class='stat now'><span class='slabel'>Now Serving</span><span class='svalue'>{serving}</span><span class='ssub'>ಈಗಿನ ಟೋಕನ್</span></div>
-    <div class='stat wait'><span class='slabel'>Waiting</span><span class='svalue'>{len(state['waiting'])}</span><span class='ssub'>patients</span></div>
-    <div class='stat next'><span class='slabel'>Next Token</span><span class='svalue'>~{selected_next}</span><span class='ssub'>your token</span></div></div>
-    <div class='sectiontitle'>⚡ Quick Book<span class='small'>Book token from home</span></div>
-    <div class='card quickbook'><div class='quickhead'><h3>Book in 30 seconds</h3><span class='small'>No login</span></div>
-    <form id="quickbook-form" method="post" action="/book">
+    body += f"""<div id="home"></div><div class='stat now nowcard'><div class='nowlabel'>NOW SERVING <span class='livepill'><span class='livedot'></span>LIVE</span><span class='small'>Live queue · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
+    <div class='nowmain'><div><div class='nowtoken'>Token <span class='tokennum'>{serving}</span></div>
+    <div class='small'>{html.escape(doctor_label(doctor))} · Consultation · ಈಗಿನ ಟೋಕನ್</div>
+    <span class='timepill'>🕘 {fmt_time(now())}</span></div>
+    <div class='tokencircle' aria-hidden='true'><b>{serving if str(serving).isdigit() else '–'}</b><span>🎟</span></div></div></div>
+    <div class='stats duo'><div class='stat wait'><span class='sicon'>👥</span><span class='slabel'>Waiting</span><span class='svalue'>{len(state['waiting'])}</span><span class='ssub'>person in queue</span></div>
+    <div class='stat next'><span class='sicon'>→</span><span class='slabel'>Next Token</span><span class='svalue'>~{selected_next}</span><span class='ssub'>Get ready</span></div></div>
+    <div class='card quickbook'><form id="quickbook-form" method="post" action="/book">
     <input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
-    <label>Select doctor</label><div class="docchips">{doc_chips}</div>
+    <div class='quickhead'><h3>Select Doctor</h3><span class='small'>See all ›</span></div>
+    <label class='sr'>Select doctor</label><div class="docchips">{doc_chips}</div>
+    <div class='sectiontitle'>⚡ Quick Book<span class='small'>Book token from home · No login</span></div>
     <div class="grid"><div><label>Name *</label><input id="qb-name" name="name" required autocomplete="name" placeholder="Your name" value="{html.escape(account['name'], quote=True) if account else ''}"></div>
     <div><label>Mobile *</label><input id="qb-phone" name="phone" inputmode="tel" required autocomplete="tel" placeholder="10 digit mobile" value="{html.escape(account['phone'], quote=True) if account else ''}"></div></div>
     <label>Email for confirmation</label><input id="qb-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" value="{html.escape(account.get('email') or '', quote=True) if account else ''}">
@@ -1739,13 +1899,22 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required onchange="setDistance(this.value)"></div>
     <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" value="5" placeholder="Auto"></div></div></details>
     </form>{JS_LOCATION}{JS_QUICK}</div>
-    <div class='sectiontitle'>🩺 Doctor queue<span class='small'>All doctors</span></div>
+    <div class='sectiontitle' id="appointments">🩺 Doctor queue<span class='small'>Appointments · All doctors</span></div>
     <div class='card queuecard'>{board}</div>
-    <details class='card'><summary>Track token</summary><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
+    <div class='sectiontitle' id="my-tokens">🎟 My Tokens<span class='small'>Your booked token</span></div>
+    <div class='card'><div id="my-last-token" class='small'>No token booked on this phone yet. Book above, your token will show here.</div>
+    <details><summary>Track token</summary><form method="get" action="/track"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="hospital" value="{slug}">
     <label>Select doctor</label><select name="doctor_id">{opts}</select>
-    <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></details>
+    <div class="grid"><input name="token" type="number" required placeholder="Token number"><button>Track</button></div></form></details></div>
+    <div class='sectiontitle' id="profile">👤 Profile<span class='small'>Saved on this phone</span></div>
+    <div class='card'><div class='profilegrid'>
+    <div class='small'>Name<b id="profile-name">Not saved yet</b></div>
+    <div class='small'>Mobile<b id="profile-phone">Not saved yet</b></div>
+    <div class='small'>Email<b id="profile-email">Not saved yet</b></div>
+    <div class='small'>Hospital<b>{html.escape(hospital['hospital_name'])}{' · ' + html.escape(hospital['area']) if hospital.get('area') else ''}</b></div>
+    </div><p class='small'>Details fill automatically from Quick Book on this phone. No patient login.</p></div>
     <div class="stickybook"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit" form="quickbook-form">Book Token ›</button></div>
-    <div class="bookspacer" aria-hidden="true"></div>"""
+    <div class="bookspacer" aria-hidden="true"></div>{bottom_nav(mode, slug)}"""
     return body
 
 def staff_allowed(environ, mode):
