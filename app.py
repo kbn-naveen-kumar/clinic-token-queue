@@ -226,6 +226,24 @@ def delete_doctor(conn, mode, doctor_id, hospital_id=None):
     if not cur.rowcount:
         raise ValueError("Doctor not found for this hospital")
 
+def doctor_on_leave(d, day=None):
+    """On Leave Today only: leave_date == today (auto Available tomorrow)."""
+    return bool(d) and (d.get("leave_date") or "") == (day or today_str())
+
+def doctor_status(d, day=None):
+    return "On Leave" if doctor_on_leave(d, day) else "Available"
+
+def set_doctor_availability(conn, mode, doctor_id, status, hospital_id=None):
+    status = (status or "").strip().lower()
+    if status not in ("available", "leave", "on_leave", "on leave"):
+        raise ValueError("Select Available or On Leave")
+    doc = get_doctor(conn, mode, doctor_id, hospital_id)  # ownership check
+    leave_date = today_str() if status != "available" else None
+    conn.execute("UPDATE doctors SET leave_date=? WHERE mode=? AND id=?",
+                 (leave_date, mode, doc["id"]))
+    conn.commit()
+    return dict(conn.execute("SELECT * FROM doctors WHERE id=?", (doc["id"],)).fetchone())
+
 def _add_column(conn, table, col, decl):
     cols=[r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
     if col not in cols:
@@ -236,7 +254,7 @@ def db():
     conn.row_factory = sqlite3.Row
     conn.execute("""CREATE TABLE IF NOT EXISTS doctors(
         id INTEGER PRIMARY KEY, mode TEXT, name TEXT, specialty TEXT,
-        hospital_id INTEGER)""")
+        hospital_id INTEGER, leave_date TEXT)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS patient_accounts(
         id INTEGER PRIMARY KEY, name TEXT, phone TEXT UNIQUE, email TEXT DEFAULT '',
         password_hash TEXT, created TEXT)""")
@@ -280,6 +298,7 @@ def db():
                      "SELECT id,mode,name,specialty,hospital_id FROM doctors")
         conn.execute("DROP TABLE doctors")
         conn.execute("ALTER TABLE doctors_new RENAME TO doctors")
+    _add_column(conn, "doctors", "leave_date", "TEXT")  # On Leave Today (date)
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_doctors_scoped "
                  "ON doctors(mode,hospital_id,name,specialty) WHERE hospital_id IS NOT NULL")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_hospital_slug "
@@ -1083,6 +1102,8 @@ def book_patient(conn, mode, name, phone, email="", distance_km=5, travel_mins=N
         demo = demo_hospital(conn)
         hospital_id = demo["id"] if demo else None
     doctor = get_doctor(conn, mode, doctor_id, hospital_id)  # raises cross-hospital
+    if doctor_on_leave(doctor):
+        raise ValueError(f"{doctor['name']} is on leave today. Please select another doctor.")
     hospital_id = doctor.get("hospital_id", hospital_id)
     token = (conn.execute("SELECT COALESCE(MAX(token),0) FROM patients WHERE mode=? AND day=? AND doctor_id=?",
                           (mode, day, doctor["id"])).fetchone()[0] or 0) + 1
@@ -1467,6 +1488,14 @@ box-shadow:0 14px 28px rgba(0,0,0,.6),inset 0 2px 4px rgba(255,255,255,.15);anim
 .avail{display:flex!important;align-items:center;gap:5px;margin-top:6px;font-size:11.5px!important;font-weight:700;color:#e5e5e5!important}
 .avail i{width:8px;height:8px;border-radius:50%;background:var(--lime);box-shadow:0 0 0 3px rgba(184,241,53,.18)}
 .avail.busy i{background:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.18)}
+.avail.leave{color:#fda4af!important}.avail.leave i{background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.2)}
+.docchip.onleave{opacity:.55}.docchip.onleave .chipbody{border-color:#7f1d1d}
+.qpill.leavepill{color:#fff;background:#dc2626}.qpill.availpill{color:#052e05;background:#4ade80}
+.docstatus{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:900}
+.docstatus.available{color:#052e05;background:#4ade80}.docstatus.leave{color:#fff;background:#dc2626}
+.leavebtn{background:#1c1c1c!important;color:#fda4af!important;border:1.5px solid #dc2626!important;box-shadow:none!important}
+.availbtn{background:var(--lime)!important;color:#0a0f00!important;box-shadow:none!important}
+.availtoggle{margin:8px 0}.availtoggle button{width:100%}
 .quickbook{border:1px solid var(--line);box-shadow:0 16px 34px rgba(0,0,0,.5)}
 .locbtn{background:#1c1c1c!important;color:#fff!important;border:1px solid #3a4a12!important;box-shadow:none!important;text-align:left;justify-content:flex-start}
 .exactloc{background:linear-gradient(145deg,#1d2608,#101408);border-color:var(--lime)}
@@ -2068,18 +2097,29 @@ def hospital_body(mode, hospital=None, base="", msg="", reports_msg=""):
 def wa_link(p, text):
     return f"https://wa.me/91{p['phone']}?text={quote(text)}"
 
-def doctor_options(docs, selected_id=None):
+def doctor_options(docs, selected_id=None, disable_leave=False):
     out = ""
     for d in docs:
         sel = " selected" if str(d["id"]) == str(selected_id) else ""
-        out += f'<option value="{d["id"]}"{sel}>{html.escape(doctor_label(d))}</option>'
+        leave = doctor_on_leave(d)
+        dis = " disabled" if leave and disable_leave else ""
+        suffix = " · On Leave" if leave else " · Available"
+        out += (f'<option value="{d["id"]}"{sel}{dis}>'
+                f'{html.escape(doctor_label(d) + suffix)}</option>')
     return out
+
+def doctor_status_pill(d):
+    leave = doctor_on_leave(d)
+    return (f"<span class='docstatus {'leave' if leave else 'available'}'>"
+            f"{'🔴 On Leave Today' if leave else '🟢 Available'}</span>")
 
 def doctor_chips(mode, docs, selected_id, path):
     out = "<div class='chips'>"
     for d in docs:
         cls = "btn" if str(d["id"]) == str(selected_id) else "btn btn2"
-        out += f'<a class="{cls}" href="{path}?mode={mode}&doctor_id={d["id"]}">{html.escape(d["name"])}</a>'
+        out += (f'<a class="{cls}" href="{path}?mode={mode}&doctor_id={d["id"]}">'
+                f'{"🔴" if doctor_on_leave(d) else "🟢"} {html.escape(d["name"])}'
+                f'{" · On Leave" if doctor_on_leave(d) else ""}</a>')
     return out + "</div>"
 
 
@@ -2161,7 +2201,7 @@ bookToken:'ಟೋಕನ್ ಬುಕ್ ಮಾಡಿ ›',doctorQueue:'🩺 ವ�
 reports:'📄 ವರದಿಗಳು',myReports:'ನನ್ನ ವರದಿಗಳು',uploadReport:'ವರದಿ ಅಪ್ಲೋಡ್ ಮಾಡಿ ›',
 showReports:'ನನ್ನ ವರದಿಗಳು ತೋರಿಸಿ',reportTitle:'ವರದಿಯ ಶೀರ್ಷಿಕೆ *',reportDate:'ವರದಿಯ ದಿನಾಂಕ',
 reportFile:'ವರದಿ ಫೋಟೋ / PDF *',myMobile:'ನನ್ನ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ',yourBooked:'ನಿಮ್ಮ ಬುಕ್ ಮಾಡಿದ ಟೋಕನ್',
-trackToken:'ಟೋಕನ್ ಟ್ರ್ಯಾಕ್ ಮಾಡಿ',thisBooking:'ಈ ಬುಕಿಂಗ್',available:'ಲಭ್ಯವಿದೆ',busy:'ಬ್ಯುಸಿ',
+trackToken:'ಟೋಕನ್ ಟ್ರ್ಯಾಕ್ ಮಾಡಿ',thisBooking:'ಈ ಬುಕಿಂಗ್',available:'ಲಭ್ಯವಿದೆ',busy:'ಬ್ಯುಸಿ',onLeave:'ಇಂದು ರಜೆ',
 yourToken:'ನಿಮ್ಮ ಟೋಕನ್',hospital:'ಆಸ್ಪತ್ರೆ:',doctor:'ವೈದ್ಯರು:',ahead:'ನಿಮಗಿಂತ ಮುಂದೆ ರೋಗಿಗಳು:',
 approxTurn:'ಅಂದಾಜು ನಿಮ್ಮ ಸರದಿ:',leaveHome:'ದಯವಿಟ್ಟು ಮನೆಯಿಂದ ಹೊರಡಿ:',cancelToken:'ಟೋಕನ್ ರದ್ದುಮಾಡಿ',
 enableSound:'ಶಬ್ದ ಆನ್ ಮಾಡಿ',testSound:'ಶಬ್ದ ಪರೀಕ್ಷಿಸಿ',mute:'ಮ್ಯೂಟ್',distance:'ದೂರ:',
@@ -2379,7 +2419,11 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
                        "<p class='small'>Hospital must sign up first. Then patients can book here.</p></div>")
     if booked:
         doctor_id = booked[0].get("doctor_id", doctor_id)
-    doctor = get_doctor(conn, mode, doctor_id, hospital["id"])
+    if booked or doctor_id not in (None, ""):
+        doctor = get_doctor(conn, mode, doctor_id, hospital["id"])
+    else:  # default to first Available doctor (skip On Leave)
+        _docs = ensure_doctors(conn, mode, hospital["id"])
+        doctor = next((d for d in _docs if not doctor_on_leave(d)), _docs[0])
     state = queue_state(conn, mode, doctor_id=doctor["id"], hospital_id=hospital["id"])
     serving = state["serving"]["token"] if state["serving"] else "Not started"
     board = ""
@@ -2389,29 +2433,40 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     for d in state["doctors"]:
         ds = queue_state(conn, mode, doctor_id=d["id"], hospital_id=hospital["id"])
         now_tok = ds["serving"]["token"] if ds["serving"] else "-"
+        _leave = doctor_on_leave(d)
         board += (f"<div class='docline'>{doctor_avatar_svg(d['name'])}<div class='dinfo'><b>{html.escape(d['name'])}</b>"
                   f"<span>{html.escape(d.get('specialty') or 'Doctor')}</span></div>"
+                  f"<span class='qpill {'leavepill' if _leave else 'availpill'}'>"
+                  f"{'On Leave' if _leave else 'Available'}</span>"
                   f"<span class='qpill'>Now {now_tok}</span>"
                   f"<span class='qpill waitpill'>Waiting {len(ds['waiting'])}</span></div>")
         next_token = max([r["token"] for r in ds["rows"]], default=0) + 1
         ahead = len(ds["waiting"]) + (1 if ds["serving"] else 0)
         wait_mins = round(ahead * ds["avg"])
-        checked = " checked" if d["id"] == doctor["id"] else ""
-        selected_cls = " selected" if d["id"] == doctor["id"] else ""
+        leave = doctor_on_leave(d)
+        checked = " checked" if d["id"] == doctor["id"] and not leave else ""
+        selected_cls = " selected" if d["id"] == doctor["id"] and not leave else ""
         if d["id"] == doctor["id"]:
             selected_next = next_token
-            selected_estimate = (f"<b>Next token ~{next_token}</b>"
-                                 f"{html.escape(d['name'])} · wait ~{wait_mins} mins")
+            selected_estimate = (
+                f"<b>{html.escape(d['name'])} is on leave today</b>Select another doctor"
+                if leave else
+                f"<b>Next token ~{next_token}</b>"
+                f"{html.escape(d['name'])} · wait ~{wait_mins} mins")
         specialty = html.escape(d.get("specialty") or "")
-        busy = len(ds['waiting']) >= 3
+        busy = len(ds['waiting']) >= 3 and not leave
+        avail_cls = " leave" if leave else (" busy" if busy else "")
+        avail_key = "onLeave" if leave else ("busy" if busy else "available")
+        avail_txt = "On Leave" if leave else ("Busy" if busy else "Available")
         doc_chips += (
-            f"<label class='docchip{selected_cls}'>"
-            f"<input type='radio' name='doctor_id' value='{d['id']}'{checked} "
+            f"<label class='docchip{selected_cls}{' onleave' if leave else ''}'>"
+            f"<input type='radio' name='doctor_id' value='{d['id']}'{checked}"
+            f"{' disabled' if leave else ''} "
             f"data-next='{next_token}' data-wait='{wait_mins}' "
             f"data-doctor='{html.escape(d['name'], quote=True)}'>"
             f"<span class='chipbody'>{doctor_avatar_svg(d['name'])}<b>{html.escape(d['name'])}</b>"
             f"<span>{specialty}</span>"
-            f"<span class='avail{' busy' if busy else ''}'><i></i><span data-i18n='{'busy' if busy else 'available'}'>{'Busy' if busy else 'Available'}</span></span></span></label>")
+            f"<span class='avail{avail_cls}'><i></i><span data-i18n='{avail_key}'>{avail_txt}</span></span></span></label>")
     slug = html.escape(hospital.get("slug") or "", quote=True)
     body += hospital_banner(hospital)
     if msg:
@@ -2432,7 +2487,7 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     hospital_lng = repr(float(hospital["longitude"])) if hospital.get("longitude") is not None else "null"
     body += f"""<div class='langtoggle' role='group' aria-label='Language'><button type='button' id='lang-en' onclick="setClinicLang('en')">English</button><button type='button' id='lang-kn' onclick="setClinicLang('kn')">ಕನ್ನಡ</button></div><div id="home"></div><div class='stat now nowcard'><div class='nowlabel'><span data-i18n='nowServing'>NOW SERVING</span> <span class='livepill'><span class='livedot'></span>LIVE</span><span class='small'>Live queue · {'Demo sample queue' if mode=='demo' else 'Live clinic'}</span></div>
     <div class='nowmain'><div><div class='nowtoken'>Token <span class='tokennum'>{serving}</span></div>
-    <div class='small'>{html.escape(doctor_label(doctor))} · Consultation · ಈಗಿನ ಟೋಕನ್</div>
+    <div class='small'>{html.escape(doctor_label(doctor))} · {doctor_status(doctor)} · Consultation · ಈಗಿನ ಟೋಕನ್</div>
     <span class='timepill'>🕘 {fmt_time(now())}</span></div>
     <div class='tokencircle' aria-hidden='true'><b>{serving if str(serving).isdigit() else '–'}</b><span>🎟</span></div></div></div>
     <div class='stats duo'><div class='stat wait'><span class='sicon'>👥</span><span class='slabel' data-i18n='waiting'>Waiting</span><span class='svalue'>{len(state['waiting'])}</span><span class='ssub' data-i18n='personQueue'>person in queue</span></div>
@@ -2452,7 +2507,7 @@ def patient_body(conn, mode, msg="", booked=None, doctor_id=None, account=None,
     <p class='small'>Only if live location is not allowed or wrong, enter distance manually.</p>
     <div class="grid"><div><label>Distance km</label><input id="distance_km" name="distance_km" type="number" min="0" step="0.1" value="1.5" required onchange="setDistance(this.value)"></div>
     <div><label>Travel mins (optional)</label><input id="travel_mins" name="travel_mins" type="number" min="1" value="5" placeholder="Auto"></div></div></details>
-    <div class="bookbar"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit" data-i18n='bookToken'>Book Token ›</button></div>
+    <div class="bookbar"><div class="estimate" id="book-estimate">{selected_estimate}</div><button type="submit" data-i18n='bookToken'{' disabled' if doctor_on_leave(doctor) else ''}>Book Token ›</button></div>
     </form>{JS_LOCATION}{JS_QUICK}</div>
     <div class='sectiontitle' id="appointments"><span data-i18n='doctorQueue'>🩺 Doctor queue</span><span class='small' data-i18n='allDoctors'>Appointments · All doctors</span></div>
     <div class='card queuecard'>{board}
@@ -2621,7 +2676,7 @@ def application(environ, start_response):
                 delete_session(conn, environ)
                 return redirect(f"/?mode={mode}",
                                 [("Set-Cookie", clear_cookie_header(environ))])
-            elif path in ("/walkin", "/add_doctor", "/edit_doctor", "/delete_doctor", "/action", "/edit_hospital") and not hospital_acct:
+            elif path in ("/walkin", "/add_doctor", "/edit_doctor", "/delete_doctor", "/doctor_availability", "/action", "/edit_hospital") and not hospital_acct:
                 return redirect(f"/hospital/login?mode={mode}")
             elif path == "/edit_hospital":
                 try:
@@ -2726,6 +2781,19 @@ def application(environ, start_response):
                     delete_doctor(conn, mode, doctor_id, hospital_id=hospital_acct["id"])
                     out = page("Reception", reception_body(conn, mode, "Doctor removed.",
                                hospital=hospital_acct, base=base), mode, "hospital", "/reception")
+                except ValueError as e:
+                    out = page("Reception", reception_body(conn, mode, str(e), doctor_id=None,
+                               hospital=hospital_acct, base=base), mode, "hospital", "/reception")
+            elif path == "/doctor_availability":
+                try:
+                    d = set_doctor_availability(conn, mode, doctor_id,
+                                                form.get("status"),
+                                                hospital_id=hospital_acct["id"])
+                    msg = (f"{d['name']} is On Leave Today. Patients cannot book this doctor today."
+                           if doctor_on_leave(d) else f"{d['name']} is Available.")
+                    out = page("Reception", reception_body(
+                        conn, mode, msg, doctor_id=d["id"],
+                        hospital=hospital_acct, base=base), mode, "hospital", "/reception")
                 except ValueError as e:
                     out = page("Reception", reception_body(conn, mode, str(e), doctor_id=None,
                                hospital=hospital_acct, base=base), mode, "hospital", "/reception")
@@ -2933,7 +3001,7 @@ def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base="", r
             f"{doctor_chips(mode, docs, sel, '/reception')}"
             f"<div class='chips'><a class='btn{' btn2' if sel else ''}' href='/reception?mode={mode}&doctor_id=all'>All doctors</a></div>"
             f"{('<p class=ok>'+html.escape(msg)+'</p>') if msg else ''}</div>")
-    opts = doctor_options(docs, sel)
+    opts = doctor_options(docs, sel, disable_leave=True)
     body += f"""<div class='card'><h3>Add walk-in</h3><form method="post" action="/walkin"><input type="hidden" name="mode" value="{mode}">
     <label>Select doctor</label><select name="doctor_id">{opts}</select>
     <div class="grid"><input name="name" required placeholder="Name"><input name="phone" required placeholder="Mobile"></div>
@@ -2943,7 +3011,14 @@ def reception_body(conn, mode, msg="", doctor_id=None, hospital=None, base="", r
     <button class="btn2">Add Doctor</button></form></div>"""
     for d in shown:
         state = queue_state(conn, mode, doctor_id=d["id"], hospital_id=hid)
-        body += (f"<div class='card'><b>{html.escape(doctor_label(d))}</b>"
+        _leave = doctor_on_leave(d)
+        body += (f"<div class='card'><b>{html.escape(doctor_label(d))}</b> {doctor_status_pill(d)}"
+                 f"<form class='availtoggle' method='post' action='/doctor_availability'>"
+                 f"<input type='hidden' name='mode' value='{mode}'>"
+                 f"<input type='hidden' name='doctor_id' value='{d['id']}'>"
+                 f"<input type='hidden' name='status' value='{'available' if _leave else 'leave'}'>"
+                 f"<button class='{'availbtn' if _leave else 'leavebtn'}'>"
+                 f"{'🟢 Mark Available' if _leave else '🔴 Mark On Leave Today'}</button></form>"
                  f"<div class='small'>Now token {state['serving']['token'] if state['serving'] else '-'} · "
                  f"Waiting {len(state['waiting'])} · Today {state['today_total']} · Fees pending {state['fees_pending']}</div>"
                  f"<details><summary class='small'>Edit / remove doctor</summary>"
@@ -2992,7 +3067,7 @@ def doctor_body(conn, mode, doctor_id=None, hospital=None, msg=""):
         patients_html += "</div>"
     return banner + err + f"""<div class='card'><div class='small'>Select doctor</div>
     {doctor_chips(mode, state['doctors'], doctor['id'], '/doctor')}
-    <div class='small'>{html.escape(doctor_label(doctor))} · Now serving</div>
+    <div class='small'>{html.escape(doctor_label(doctor))} · Now serving</div>{doctor_status_pill(doctor)}
     <div class='big'>{'Token '+str(serving['token'])+' · '+html.escape(serving['name']) if serving else 'No patient in room'}</div>
     <p>Next tokens: {nxt}<br>Waiting: {len(state['waiting'])} · Average consultation: {state['avg']} mins</p>
     <form method="post" action="/action"><input type="hidden" name="mode" value="{mode}"><input type="hidden" name="doctor_id" value="{doctor['id']}"><input type="hidden" name="back" value="/doctor">

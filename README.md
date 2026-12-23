@@ -47,6 +47,19 @@ queue, My Tokens, Appointments, Profile, Reports, Upload/Show Reports, Cancel
 Token, bottom navigation, Available/Busy, token-pass labels) and the choice
 is remembered on the phone (`clinicLang` in localStorage).
 
+**Doctor Available / On Leave Today (23 Dec 2026):** Reception shows each
+doctor with a green **🟢 Available** / red **🔴 On Leave Today** pill and a
+one-tap toggle (**Mark On Leave Today** / **Mark Available**, hospital login
+only, own hospital only). Leave is stored as today's date, so the doctor is
+automatically Available again tomorrow. All doctors are Available by
+default (demo included). Patient doctor cards show Available (green dot) /
+On Leave (red dot, dimmed, radio disabled — cannot select or book; server
+also rejects home and walk-in booking for a leave doctor with "…is on leave
+today. Please select another doctor."). The default selected doctor skips
+leave doctors, the Book button is disabled if a leave doctor is opened
+directly, and the Doctor queue board + Now Serving line show each doctor's
+status. Kannada: On Leave = ಇಂದು ರಜೆ.
+
 **Black + Lime Modern theme + bottom navigation (23 Dec 2026):** full site
 dark black/charcoal cards, lime accent, white text, lime Book button with black
 text, soft 3D kept. Patient dashboard like Naveen's sample: lime logo, hospital
